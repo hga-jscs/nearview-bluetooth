@@ -1,0 +1,175 @@
+"""可选视觉 API。配置由桌面端持有，手机无须安装服务商 SDK 或保管密钥。"""
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+import base64
+import io
+import json
+import os
+import re
+import threading
+import time
+
+import requests
+from PIL import Image
+from .模型 import instruction
+
+BAILIAN_BASE = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+BAILIAN_MODEL = "qwen3.5-flash"
+
+
+class ApiError(ValueError):
+    """消息可以安全展示。不要传入远端响应正文、请求内容或令牌。"""
+
+
+@dataclass(frozen=True)
+class ApiConfig:
+    base: str
+    model: str
+    key: str = field(repr=False)
+    allow_batch: bool = False
+
+    def __post_init__(self):
+        base=self.base.strip().rstrip("/")
+        key=self.key.strip()
+        model=self.model.strip()
+        if base.endswith("/chat/completions"):
+            base=base[:-len("/chat/completions")].rstrip("/")
+        try:
+            url=urlsplit(base)
+            port=url.port
+        except ValueError:
+            raise ApiError("服务地址或端口无效") from None
+        loopback=url.hostname in ("localhost","127.0.0.1","::1")
+        if url.scheme!="https" and not (loopback and url.scheme=="http"):
+            raise ApiError("远程服务只接受 HTTPS 地址，HTTP 仅适用于本机回环")
+        if (not url.hostname or url.username is not None or url.password is not None
+                or url.query or url.fragment or port==0 or not re.fullmatch(r"[a-zA-Z0-9:/_.\[\]-]+",base)
+                or ".." in url.path or len(base)>384):
+            raise ApiError("请填完整的服务根地址，去掉密钥、查询参数和占位符")
+        if not re.fullmatch(r"[A-Za-z0-9][a-zA-Z0-9_./:+-]{0,127}", model) or model.startswith("sk-"):
+            raise ApiError("请填写有效的视觉模型名")
+        if (not key and not loopback) or (key and not re.fullmatch(r"[!-~]{1,4096}",key)):
+            raise ApiError("请输入 API 密钥，不需要 Bearer 前缀")
+        if len(key)>=8 and (key in base or key in model):
+            raise ApiError("密钥只能放在专用输入框")
+        object.__setattr__(self,"base",base)
+        object.__setattr__(self,"model",model)
+        object.__setattr__(self,"key",key)
+
+    @property
+    def endpoint(self):
+        return self.base+"/chat/completions"
+
+    @property
+    def is_bailian(self):
+        host=urlsplit(self.base).hostname
+        return host in ("dashscope.aliyuncs.com","dashscope-intl.aliyuncs.com") or host.endswith(".maas.aliyuncs.com")
+
+    @classmethod
+    def from_env(cls,allow_batch=False):
+        return cls(os.environ.get("NEARVIEW_API_BASE",BAILIAN_BASE),
+                   os.environ.get("NEARVIEW_API_MODEL",BAILIAN_MODEL),
+                   os.environ.get("NEARVIEW_API_KEY",""),allow_batch)
+
+
+def _http_error(code):
+    if code in (401,403):return "鉴权失败，请核对密钥、地域和模型权限"
+    if code==429:return "服务限流或额度不足，请检查控制台"
+    if code==404:return "服务地址或模型不存在"
+    if code in (400,413,415,422):return "请检查模型是否支持图片和 Chat Completions 格式"
+    if 300<=code<400:return "拒绝重定向，请直接填写最终地址"
+    if code>=500:return "服务商暂时不可用"
+    return "服务请求失败"
+
+
+def _piece(packet):
+    if not isinstance(packet,dict) or packet.get("error"):
+        raise ApiError("接口未能完成请求，请检查模型和权限")
+    choices=packet.get("choices") or []
+    if not choices:return "",False
+    first=choices[0]
+    if not isinstance(first,dict):raise ApiError("视觉接口返回格式不匹配")
+    reason=first.get("finish_reason")
+    if reason in ("content_filter","length","tool_calls","error"):
+        raise ApiError("未收到完整文字回答")
+    msg=first.get("delta") or first.get("message") or {}
+    if not isinstance(msg,dict):raise ApiError("接口不支持此回答格式")
+    content=msg.get("content") or ""
+    if isinstance(content,list):
+        content="".join(part["text"] for part in content if isinstance(part,dict)
+                        and part.get("type")=="text" and isinstance(part.get("text"),str))
+    if not isinstance(content,str):raise ApiError("接口未返回文字")
+    return content,reason=="stop"
+
+
+def _read(response,deadline):
+    """兼容 Chat Completions 流和普通 JSON。截断的流不能算成功。"""
+    if response.status_code!=200:
+        raise ApiError(f"API {response.status_code} · {_http_error(response.status_code)}")
+    response.encoding="utf-8"
+    kind=response.headers.get("Content-Type","").lower()
+    if "json" in kind:
+        buf=bytearray()
+        for chunk in response.iter_content(chunk_size=4096):
+            buf.extend(chunk)
+            if len(buf)>512*1024 or time.monotonic()>deadline:raise ApiError("API 响应超限")
+        text,_=_piece(json.loads(buf))
+        if text:yield text
+        return
+    ended=False
+    size=0
+    for content in response.iter_lines(chunk_size=1,decode_unicode=True):
+        size+=len(content)+1
+        if size>512*1024 or time.monotonic()>deadline:raise ApiError("API 响应超限")
+        if not content.startswith("data:"):continue
+        data=content[5:].strip()
+        if data=="[DONE]":ended=True;break
+        if not data:continue
+        text,stop=_piece(json.loads(data))
+        if text:yield text
+        if stop:ended=True;break
+    if not ended:raise ApiError("流式响应中断，请核对服务是否支持 Chat Completions")
+
+
+class ApiModel:
+    def __init__(self,config):
+        self.config=config
+        self.device=config.model
+        self.http=requests.Session()
+        self.http.trust_env=False
+        self.lock=threading.Lock()
+
+    def close(self):
+        self.http.close()
+
+    def ask(self,image,question):
+        if not question.strip():raise ApiError("问题不能为空")
+        # 仅传递像素。移除 EXIF、定位等附加信息，不上传麦克风录音或手机标识。
+        image.thumbnail((960,960),Image.Resampling.LANCZOS)
+        data=io.BytesIO()
+        image.save(data,"JPEG",quality=90)
+        url="data:image/jpeg;base64,"+base64.b64encode(data.getvalue()).decode("ascii")
+        payload={"model":self.config.model,"stream":True,"max_tokens":96,"temperature":0,
+            "messages":[{"role":"system","content":instruction(question)},
+                        {"role":"user","content":[{"type":"image_url","image_url":{"url":url}},
+                                                   {"type":"text","text":question}]}]}
+        if self.config.is_bailian and self.config.model.startswith(("qwen3.5-","qwen3.6-","qwen3-vl-plus")):
+            payload["enable_thinking"]=False
+        headers={"Accept":"text/event-stream, application/json"}
+        if self.config.key:headers["Authorization"]="Bearer "+self.config.key
+        try:
+            total=0;seen=False
+            with self.lock,self.http.post(self.config.endpoint,json=payload,headers=headers,
+                    stream=True,timeout=(6,35),allow_redirects=False) as response:
+                for part in _read(response,time.monotonic()+75):
+                    if not seen and not part.strip():continue
+                    seen=True
+                    total+=len(part)
+                    if total>4096:raise ApiError("回答过长，请缩短问题")
+                    for start in range(0,len(part),512):yield part[start:start+512]
+            if not seen:raise ApiError("接口没有返回有效文字，请检查模型和思考模式")
+        except ApiError:raise
+        except requests.Timeout:raise ApiError("API 超时，请检查网络或服务地址") from None
+        except requests.RequestException:raise ApiError("API 无法连接或响应中途断开") from None
+        except (ValueError,KeyError,TypeError,UnicodeError,IndexError):
+            raise ApiError("无法解析 API 返回的内容") from None

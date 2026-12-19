@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.csv -text whitespace=cr-at-eol
+*.png binary
+*.jpg binary
+*.pcm binary
+*.zip binary
+**/assets/*.txt -text whitespace=cr-at-eol

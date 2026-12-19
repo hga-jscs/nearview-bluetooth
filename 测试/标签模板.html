@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>器材标签联测</title>
+<style>
+*{box-sizing:border-box}body{margin:0;text-align:center;background:#132b32;color:white;font:16px "Microsoft YaHei",sans-serif}
+main{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
+img{max-height:calc(100vh - 100px);max-width:96vw;object-fit:contain;cursor:pointer;width:min(72vh,96vw);border-radius:6px}
+nav{display:flex;align-items:center;justify-content:center;gap:20px}
+button{padding:9px 18px;background:#c7f2e6;color:#12382f;font:inherit;cursor:pointer;border:0;border-radius:5px}
+small{color:#ceebe9}body.clean nav,body.clean small{display:none}body.clean img{max-height:100vh;width:min(75vh,100vw)}
+</style></head>
+<body><main><img id="card" alt="三个收纳盒的彩色器材标签">
+<nav><button id="prev">上一张</button><span id="n"></span><button id="next">换标签</button></nav>
+<small>空格换一张，点击图片隐藏或恢复按钮。拍照时只拍标签。</small></main>
+<script>
+const cards=__CARDS__;
+let i=0;
+const el=document.getElementById('card');
+function show(n){i=(n+cards.length)%cards.length;el.src='data:image/jpeg;base64,'+cards[i];document.getElementById('n').textContent=(i+1)+' / '+cards.length}
+document.getElementById('prev').onclick=()=>show(i-1);
+document.getElementById('next').onclick=()=>show(i+1);
+el.onclick=()=>document.body.classList.toggle('clean');
+document.addEventListener('keydown',e=>{
+ if(e.key===' '||e.key==='ArrowRight'){e.preventDefault();show(i+1)}
+ if(e.key==='ArrowLeft')show(i-1);
+ if(e.key==='Escape')document.body.classList.remove('clean');
+ if(e.key==='Enter'){e.preventDefault();el.click()}
+});
+show(0);
+</script></body></html>
