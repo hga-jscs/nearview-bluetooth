@@ -2,7 +2,7 @@
 
 用 Android 手机模拟第一视角摄像头，通过经典蓝牙 RFCOMM 向 Windows 电脑发送一张照片和文字或语音问题。电脑在本地运行 Qwen3-VL，或把图片和问题文字交给所选的视觉 API，回答分段返回手机。适合研究语音和图片共用窄带链路时的排队、传输与回答延迟。
 
-[下载源码 ZIP](https://github.com/hga-jscs/nearview-bluetooth/archive/refs/heads/main.zip) · [安卓调试包](https://github.com/hga-jscs/nearview-bluetooth/releases/latest/download/nearview.apk) · [版本与校验值](https://github.com/hga-jscs/nearview-bluetooth/releases/latest)
+[开发包（源码和 APK）](https://github.com/hga-jscs/nearview-bluetooth/releases/latest/download/nearview-development.zip) · [下载源码 ZIP](https://github.com/hga-jscs/nearview-bluetooth/archive/refs/heads/main.zip) · [安卓调试包](https://github.com/hga-jscs/nearview-bluetooth/releases/latest/download/nearview.apk) · [版本与校验值](https://github.com/hga-jscs/nearview-bluetooth/releases/latest)
 
 ## 从这里开始
 
@@ -37,7 +37,7 @@ cd nearview-bluetooth
 
 ### 手机和电脑连接
 
-1. 在安卓手机安装 Releases 页的调试包。手机最低 API 21，需支持经典蓝牙。先在系统里配对手机和电脑。手机不需要互联网或 USB 调试。
+1. 在安卓手机安装开发包 `手机端` 文件夹或 Releases 页的调试包。使用 API 时建议先升级至 0.4，旧版手机界面无法显示云端发送提示。手机最低 API 21，需支持经典蓝牙。先在系统里配对手机和电脑。手机不需要互联网或 USB 调试。
 2. 手机打开「近景助手」，选择自己的电脑，点击「等待电脑连接」。电脑打开工作台，选对应手机，点击「连接手机」。保持手机应用在前台。
 3. 选择「拍照提问」并打开相机。可在电脑打开「数字卡」作为测试目标。语音提问时按住录音，松开发送，上滑取消。手机进入后台会主动断开。
 4. 自己编译的调试包和 Releases 包可能签名不同。请使用独立测试设备或一致的签名，不要向仓库提交签名文件。

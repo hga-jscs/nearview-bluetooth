@@ -70,7 +70,11 @@ def matched(summary):
     finish(fig,summary.with_name(summary.name.replace("配对汇总.csv","首字等待.png")),msg)
 def transport(summary):
     stats=read(summary);medium=stats[0]["链路"]
-    raw=read(summary.with_name(summary.name.replace("调度汇总.csv","调度逐轮.csv")))
+    raw_path=summary.with_name(summary.name.replace("调度汇总.csv","调度逐轮.csv"))
+    if not raw_path.is_file():
+        print("缺少逐轮数据，跳过调度绘图",summary.name)
+        return
+    raw=read(raw_path)
     if len(raw)!=80:
         print("混有中断或多次回放，未合并绘图",summary.name);return
     conditions=[("40","1"),("40","3"),("120","1"),("120","3")]
