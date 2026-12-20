@@ -75,7 +75,7 @@ class LocalModel:
         for dev in ([device, None] if device else [None]):
             self.device = dev or "CPU"
             args = [str(LLAMA), "-m", QWEN.name, "--mmproj", VISION.name, "--host", "127.0.0.1",
-                    "--port", str(port), "-c", "3072", "-np", "1", "-t", "5", "-b", "512",
+                    "--port", str(port), "-c", "5120", "-np", "1", "-t", "5", "-b", "512",
                     "-ub", "256", "--no-webui", "--no-warmup", "--no-slots"]
             args += ["--device", dev, "-ngl", "99"] if dev else ["-ngl", "0", "--no-mmproj-offload"]
             with open(os.devnull,"wb") as log:
@@ -113,11 +113,16 @@ class LocalModel:
     def ask(self, frames, prompt, limit=72):
         if not frames or not prompt.strip():
             raise ValueError("需要图像和非空问题")
-        content = [{"type": "image_url", "image_url": {"url": data_url(frame)}} for frame in frames]
+        content = []
+        for i,frame in enumerate(frames,1):
+            if len(frames)>1:
+                mark="（第一帧）" if i==1 else "（最后一帧）" if i==len(frames) else ""
+                content.append({"type":"text","text":f"画面 {i}{mark}"})
+            content.append({"type":"image_url","image_url":{"url":data_url(frame)}})
         text = ("按拍摄顺序给出画面，最后一张是当前画面。" if len(frames) > 1 else "")
         content.append({"type": "text", "text": text + prompt})
         payload = {"model": "local", "stream": True, "cache_prompt": False, "temperature": 0, "seed": 42, "max_tokens": limit,
-                   "messages": [{"role": "system", "content": instruction(prompt)},
+                   "messages": [{"role": "system", "content": instruction(prompt.split("。",1)[-1] if len(frames)>1 and prompt.startswith("各图相对") else prompt)},
                                 {"role": "user", "content": content}]}
         with self.lock, self.http.post(self.url + "/v1/chat/completions", json=payload, stream=True,
                                        timeout=(3, 90)) as response:

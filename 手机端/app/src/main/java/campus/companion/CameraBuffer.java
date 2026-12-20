@@ -9,7 +9,7 @@ import android.os.Looper;
 import android.view.TextureView;
 import java.util.List;
 
-/** 按需启动相机，只保留最近一次预览，不写入相册。 */
+/** 按需启动相机，循环保留带采样时间的预览帧，不写入相册。 */
 @SuppressWarnings("deprecation")
 final class CameraBuffer implements TextureView.SurfaceTextureListener {
     interface Events {
@@ -21,6 +21,12 @@ final class CameraBuffer implements TextureView.SurfaceTextureListener {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private Bitmap last;
     long frameAt;
+    int edge=640, gap=500, previewWidth;
+    final FrameSeries.Ring<Bitmap> ring=new FrameSeries.Ring<>();
+    void reset(){ring.frames.clear();last=null;frameAt=0;}
+    void configure(int length,int step){
+        if(edge!=length||gap!=step){edge=length;gap=step;reset();}
+    }
     private Camera camera;
     private boolean enabled,ready;
     CameraBuffer(Activity activity,TextureView view,Events events) {
@@ -32,10 +38,12 @@ final class CameraBuffer implements TextureView.SurfaceTextureListener {
         @Override public void run() {
             if(camera==null || !enabled) return;
             if(ready && view.isAvailable()) {
-                Bitmap frame=view.getBitmap(480,640);
-                if(frame!=null) {last=frame;frameAt=Mixed.now();}
+                ready=false;
+                long at=Mixed.now();
+                Bitmap frame=view.getBitmap(edge*3/4,edge);
+                if(frame!=null){last=frame;frameAt=at;ring.add(frame,at);}
             }
-            ui.postDelayed(this,200);
+            ui.postDelayed(this,Math.max(60,gap/2-(Mixed.now()-frameAt)/1000));
         }
     };
     Bitmap latest() {return last;}
@@ -46,7 +54,7 @@ final class CameraBuffer implements TextureView.SurfaceTextureListener {
     }
     void stop() { enabled=false; release(); }
     private void release() {
-        ui.removeCallbacks(sample); last=null; frameAt=0; ready=false;
+        ui.removeCallbacks(sample);reset();ready=false;
         if(camera!=null) {
             try {camera.stopPreview();} catch(Exception ignored) {}
             camera.release(); camera=null;
@@ -67,7 +75,7 @@ final class CameraBuffer implements TextureView.SurfaceTextureListener {
             Camera.Size best=null;
             double score=Double.MAX_VALUE;
             for(Camera.Size s:p.getSupportedPreviewSizes()) {
-                double cost=Math.abs(s.width*1.0/s.height-4.0/3)*2000+Math.abs(s.width-640);
+                double cost=Math.abs(s.width*1.0/s.height-4.0/3)*2000+Math.abs(s.width-960)+(s.width<960?500:0);
                 if(cost<score) {best=s;score=cost;}
             }
             if(best!=null) p.setPreviewSize(best.width,best.height);
@@ -75,6 +83,7 @@ final class CameraBuffer implements TextureView.SurfaceTextureListener {
             if(focus!=null && focus.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE))
                 p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
             camera.setParameters(p);
+            previewWidth=camera.getParameters().getPreviewSize().width;
             int degrees=activity.getWindowManager().getDefaultDisplay().getRotation()*90;
             int angle=(info.orientation-degrees+360)%360;
             if(info.facing==Camera.CameraInfo.CAMERA_FACING_FRONT) angle=(360-(info.orientation+degrees)%360)%360;

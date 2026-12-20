@@ -11,7 +11,8 @@ import threading
 import pytest
 from PIL import Image
 from 电脑端.传输 import Kind as K,serve,send,receive,TIMES
-from 电脑端.视觉接口 import ApiConfig,ApiError,BAILIAN_BASE,BAILIAN_MODEL
+from 电脑端.视觉接口 import ApiConfig,ApiError,ApiModel,BAILIAN_BASE,BAILIAN_MODEL
+from 电脑端.在线问答 import Codex,CodexVision
 from 电脑端.识图 import Vision
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -64,10 +65,12 @@ def test_addresses(addr):
 def test_inference(endpoint,model):
     base,calls=endpoint
     cfg=ApiConfig(base+"/chat/completions/",model,TEST_KEY)
-    v=Vision(api=cfg)
+    # 仅对旧适配器的隔离单元测试，当前程序不再接受此配置。
+    with pytest.raises(ValueError):Vision(api=cfg)
+    v=ApiModel(cfg)
     try:
-        assert v.warmup()==model and calls==[]
-        tokens=list(v.ask(PHOTO,QUESTION))
+        assert v.device==model and calls==[]
+        tokens=list(v.ask(Image.open(io.BytesIO(PHOTO)),QUESTION))
         assert tokens==(["黄色"] if model=="ordinary" else ["黄","色"])
         assert TEST_KEY not in repr(cfg)
         assert len(calls)==1
@@ -85,9 +88,9 @@ def test_inference(endpoint,model):
 @pytest.mark.parametrize("model",["302","401","429","error","invalid","truncated"])
 def test_redaction_and_no_retry(endpoint,model):
     base,calls=endpoint
-    v=Vision(api=ApiConfig(base,model,TEST_KEY))
+    v=ApiModel(ApiConfig(base,model,TEST_KEY))
     try:
-        with pytest.raises(ApiError) as failure:list(v.ask(PHOTO,QUESTION))
+        with pytest.raises(ApiError) as failure:list(v.ask(Image.open(io.BytesIO(PHOTO)),QUESTION))
         assert TEST_KEY not in str(failure.value) and len(calls)==1
     finally:v.close()
 
@@ -99,16 +102,24 @@ def test_bailian(monkeypatch):
         r=Response();r.status_code=200;r._content=b'data: {"choices":[{"delta":{"content":"yes"}}]}\n\ndata: [DONE]\n\n'
         r._content_consumed=True;r.headers["Content-Type"]="text/event-stream";return r
     monkeypatch.setattr(Session,"post",fake_post)
-    v=Vision(api=ApiConfig(BAILIAN_BASE,BAILIAN_MODEL,TEST_KEY))
+    v=ApiModel(ApiConfig(BAILIAN_BASE,BAILIAN_MODEL,TEST_KEY))
     try:
-        assert "".join(v.ask(PHOTO,QUESTION))=="yes"
+        assert "".join(v.ask(Image.open(io.BytesIO(PHOTO)),QUESTION))=="yes"
         url,kw=calls[0]
         assert url.endswith("/compatible-mode/v1/chat/completions")
         assert kw["json"]["enable_thinking"] is False and not kw["allow_redirects"]
     finally:v.close()
 
-def test_photo_wire_to_api(endpoint,tmp_path):
-    base,calls=endpoint;config=ApiConfig(base,"stream",TEST_KEY);v=Vision(api=config)
+def test_photo_wire_to_codex(endpoint,tmp_path,monkeypatch):
+    base,calls=endpoint
+    old=ApiConfig(base,"stream",TEST_KEY)
+    with pytest.raises(ValueError):serve(None,tmp_path,api=old)
+    config=Codex();v=Vision(api=config)
+    requests=[]
+    def echo(self,photos,text,times):
+        requests.append((len(photos),text))
+        yield "黄色"
+    monkeypatch.setattr(CodexVision,"ask",echo)
     phone,pc=socket.socketpair();phone.settimeout(5);pc.settimeout(5)
     errors=[]
     def worker():
@@ -117,25 +128,27 @@ def test_photo_wire_to_api(endpoint,tmp_path):
         except Exception as e:errors.append(e)
     t=threading.Thread(target=worker,daemon=True);t.start()
     with phone:
-        send(phone,K.HELLO,data=b'{"model":"tester","android":"test","sdk":22}')
-        assert json.loads(receive(phone)[3])=={"api":True,"batch":False}
+        send(phone,K.HELLO,data=b'{"model":"tester","android":"test","sdk":22,"codex":1}')
+        assert json.loads(receive(phone)[3])=={"codex":1}
         send(phone,K.BEGIN,1,data=json.dumps(dict(kind="image",length=len(PHOTO),sha256=hashlib.sha256(PHOTO).hexdigest(),
                                                  question=QUESTION,repeat=0)).encode())
         for i in range(0,len(PHOTO),1024):send(phone,K.DATA,1,i//1024,PHOTO[i:i+1024])
         send(phone,K.END,1,(len(PHOTO)+1023)//1024)
         assert receive(phone)==(K.READY,1,0,b"")
-        for i,token in enumerate("黄色"):assert receive(phone)==(K.TEXT,1,i,token.encode())
-        assert receive(phone)==(K.DONE,1,2,b"")
+        assert receive(phone)==(K.TEXT,1,0,"黄色".encode())
+        assert receive(phone)==(K.DONE,1,1,b"")
         send(phone,K.RESULT,1,data=TIMES.pack(1000,2000,3000,4000))
         assert receive(phone)==(K.DONE,1,0,b"")
         send(phone,K.BEGIN,2,data=b'{"kind":"mixed","mode":"paired"}')
         assert receive(phone)[0]==K.ERROR
     t.join(4);v.close()
-    assert len(errors)==1 and "批量" in str(errors[0]) and len(calls)==1
+    assert len(errors)==1 and "批量" in str(errors[0]) and not calls
+    assert requests==[(1,QUESTION)]
     for path in tmp_path.iterdir():
         b=path.read_bytes();assert TEST_KEY.encode() not in b and QUESTION.encode() not in b
 
-def test_dialog_never_sends_by_default(endpoint,tmp_path):
+def test_dialog_never_sends_by_default(endpoint,tmp_path,monkeypatch):
+    monkeypatch.setattr("电脑端.模型设置.executable",lambda:"codex")
     from 电脑端.工作台 import Desk,QApplication
     from 电脑端.模型设置 import ModelSettings
     app=QApplication.instance() or QApplication([])
@@ -143,12 +156,11 @@ def test_dialog_never_sends_by_default(endpoint,tmp_path):
     try:
         assert w.api is None
         d=ModelSettings(w)
-        d.choose(1);d.key.setText(TEST_KEY)
-        d.endpoint.setText(endpoint[0]);assert not d.key.text()
-        d.model.setText("stream");d.key.setText(TEST_KEY);d.apply()
-        assert not d.key.text() and not d.config.allow_batch
+        assert d.mode.count()==2 and d.mode.currentIndex()==0 and not hasattr(d,"key")
+        d.mode.setCurrentIndex(1);d.apply()
+        assert not d.config.allow_batch
         w.set_model(d.config)
-        assert w.folder==tmp_path/"接口记录" and w.answer_title.text()=="API 回答"
+        assert w.folder==tmp_path/"在线记录" and w.answer_title.text()=="Codex 回答"
         w.set_model(None)
         assert w.folder==tmp_path/"联测记录" and w.answer_title.text()=="本地回答"
         assert not endpoint[1]

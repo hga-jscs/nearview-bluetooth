@@ -3,9 +3,15 @@ package campus.companion;
 import java.io.*;
 import java.util.Arrays;
 
-/** 一次按键一帧。差分只依赖同一连接最近一次成功确认的关键帧，不串联有损补丁。 */
+/** 每组只依赖最近的整图，不串联有损补丁。旧实验仍以 480×640 编码。 */
 final class FrameEncoder {
-    static final int WIDTH=480, HEIGHT=640, TILE=32, COLS=WIDTH/TILE, COUNT=COLS*(HEIGHT/TILE);
+    private final int WIDTH, HEIGHT, TILE;
+    private static final int COLS=15, COUNT=300;
+    private static final FrameEncoder DEFAULT=new FrameEncoder(640);
+    FrameEncoder(int edge){
+        if(edge!=320&&edge!=640&&edge!=960)throw new IllegalArgumentException("分辨率不支持");
+        WIDTH=edge*3/4;HEIGHT=edge;TILE=edge/20;
+    }
     static final int JPEG=0, BACKGROUND=1, ADAPTIVE=2;
     static final int KEY=0, REUSE=1, BOX=2, TILES=3;
     static final int MAGIC=0x4e564631; // NVF1
@@ -27,14 +33,14 @@ final class FrameEncoder {
         final int type;
         Packet(byte[] bytes,Reference ref,int type){this.bytes=bytes;reference=ref;this.type=type;}
     }
-    private static int difference(int a,int b){
+    private int difference(int a,int b){
         return Math.max(Math.abs((a&255)-(b&255)),Math.max(
             Math.abs(((a>>8)&255)-((b>>8)&255)),Math.abs(((a>>16)&255)-((b>>16)&255))));
     }
-    private static int offset(int x,int y,int dx,int dy){
+    private int offset(int x,int y,int dx,int dy){
         return Math.max(0,Math.min(y-dy,HEIGHT-1))*WIDTH+Math.max(0,Math.min(x-dx,WIDTH-1));
     }
-    private static int[] changed(int[] frame,int[] base,int dx,int dy,boolean detail){
+    private int[] changed(int[] frame,int[] base,int dx,int dy,boolean detail){
         int[] ids=new int[COUNT];int n=0;
         for(int tile=0;tile<COUNT;tile++){
             int x0=tile%COLS*TILE,y0=tile/COLS*TILE,total=0,edges=0,fine=0;
@@ -51,7 +57,7 @@ final class FrameEncoder {
         return Arrays.copyOf(ids,n);
     }
     // 在 8 像素网格上搜索 ±2 像素轻微抖动。改善不足时保留原坐标。
-    private static int cost(int[] now,int[] old,int dx,int dy){
+    private int cost(int[] now,int[] old,int dx,int dy){
         int sum=0;
         for(int y=4;y<HEIGHT-4;y+=8)for(int x=4;x<WIDTH-4;x+=8){
             int a=now[y*WIDTH+x],b=old[(y-dy)*WIDTH+x-dx];
@@ -59,7 +65,7 @@ final class FrameEncoder {
         }
         return sum;
     }
-    private static byte[] pack(int method,int type,int id,int base,int dx,int dy,int[] fields,byte[] image)throws IOException{
+    private byte[] pack(int method,int type,int id,int base,int dx,int dy,int[] fields,byte[] image)throws IOException{
         ByteArrayOutputStream buffer=new ByteArrayOutputStream(18+fields.length*2+image.length);
         DataOutputStream out=new DataOutputStream(buffer);
         out.writeInt(MAGIC);out.writeByte(method);out.writeByte(type);
@@ -67,7 +73,7 @@ final class FrameEncoder {
         for(int v:fields)out.writeShort(v);
         out.write(image);return buffer.toByteArray();
     }
-    private static int[] rect(int[] ids){
+    private int[] rect(int[] ids){
         int left=WIDTH,top=HEIGHT,right=0,bottom=0;
         for(int tile:ids){
             int x=tile%COLS*TILE,y=tile/COLS*TILE;
@@ -76,15 +82,18 @@ final class FrameEncoder {
         }
         return new int[]{left,top,right-left,bottom-top};
     }
-    private static void copy(int[] src,int x,int y,int[] dst,int stride,int ox,int oy,int w,int h){
+    private void copy(int[] src,int x,int y,int[] dst,int stride,int ox,int oy,int w,int h){
         for(int r=0;r<h;r++)System.arraycopy(src,(y+r)*WIDTH+x,dst,(oy+r)*stride+ox,w);
     }
     static Packet encode(int[] pixels,int method,int id,Reference ref,Jpeg jpeg)throws IOException{
+        return DEFAULT.frame(pixels,method,id,ref,jpeg);
+    }
+    Packet frame(int[] pixels,int method,int id,Reference ref,Jpeg jpeg)throws IOException{
         if(id<=0||method<0||method>2||pixels.length!=WIDTH*HEIGHT)throw new IOException("编码参数错误");
         if(method==JPEG)return new Packet(jpeg.encode(pixels,WIDTH,HEIGHT),null,KEY);
         byte[] full=null;
         boolean adaptive=method==ADAPTIVE;
-        if(ref!=null&&ref.method==method&&id>ref.id&&id-ref.id<REFRESH){
+        if(ref!=null&&ref.pixels.length==pixels.length&&ref.method==method&&id>ref.id&&id-ref.id<REFRESH){
             int dx=0,dy=0;
             int[] ids=changed(pixels,ref.pixels,0,0,adaptive);
             if(adaptive&&ids.length>COUNT/4){

@@ -6,7 +6,7 @@ import javax.imageio.*;
 import javax.imageio.stream.MemoryCacheImageOutputStream;
 
 public final class CompressionCheck {
-    private static byte[] jpeg(int[] rgb,int w,int h)throws IOException{
+    static byte[] jpeg(int[] rgb,int w,int h)throws IOException{
         BufferedImage image=new BufferedImage(w,h,BufferedImage.TYPE_INT_RGB);
         image.setRGB(0,0,w,h,rgb,0,w);
         ByteArrayOutputStream out=new ByteArrayOutputStream();

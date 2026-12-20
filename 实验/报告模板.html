@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>近景助手 · 第一轮实测报告</title>
+<style>
+:root{color-scheme:light;--ink:#112541;--gray:#586b80;--blue:#2458cc;--teal:#087665;--rule:#d9e3ef;--white:#fff}
+*{box-sizing:border-box}html{scroll-behavior:smooth;background:#eef3f8}body{margin:0;color:var(--ink);font:16px/1.72 "Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div,nav>div{max-width:1152px;margin:auto;padding:0 25px}header{background:#102948;color:#f6fbff;padding:39px 0 37px}header p{margin:0;color:#c1d5ed}header h1{font-weight:700;font-size:clamp(28px,4vw,42px);margin:10px 0;line-height:1.4}header .kicker{font-size:14px;letter-spacing:.09em;color:#89e1d0}
+.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:28px;padding-top:24px;border-top:1px solid #466481}.summary strong{display:block;font-size:clamp(23px,3vw,32px);line-height:1.55}.summary small{color:#c1d5ed;display:block;font-size:14px}
+nav{position:sticky;top:0;background:white;border-bottom:1px solid var(--rule);z-index:1}nav>div{display:flex;overflow-x:auto;gap:28px;white-space:nowrap}a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}nav a{color:var(--gray);padding:15px 0;font-weight:600;font-size:14px}
+main{padding-bottom:36px}section{background:white;border-radius:15px;margin:22px 0;padding:29px 34px;scroll-margin-top:76px;border:1px solid #e0e8f2}h2{font-size:24px;line-height:1.45;margin:0 0 16px}h2 em{color:var(--blue);font:600 18px/1.4 "Segoe UI",sans-serif;margin-right:14px}h3{font-size:18px;margin:26px 0 8px}p{margin:10px 0}section p:last-child{margin-bottom:0}small,.meta{font-size:14px;color:var(--gray)}b{color:var(--teal)}
+.scroll{overflow-x:auto;margin:17px 0 10px}table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:14px}th,td{padding:10px 12px;border-bottom:1px solid var(--rule);text-align:right}th{background:#ecf3fc;color:#35547d}th:first-child,td:first-child{text-align:left}tbody tr:hover{background:#f1f8fd}
+.note{background:#eef8f6;border-left:4px solid #178978;padding:12px 17px;margin-top:16px;border-radius:0 8px 8px 0}.warn{background:#fff6e6;border-color:#c68426}details{margin:16px 0 0}summary{color:var(--blue);cursor:pointer;font-size:15px;font-weight:600}
+button,select{font:inherit;color:var(--ink);border:1px solid #bdcde0;background:white;padding:6px 13px;border-radius:8px;cursor:pointer}button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:white}button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #60a8ff;outline-offset:2px}.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:16px 0;font-size:14px}.chart{display:grid;grid-template-columns:105px 1fr 115px;align-items:center;gap:12px;font-size:15px}.chart .bar{height:13px;background:#edf2f8;border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:#3f66cf;border-radius:5px}.chart strong{text-align:right}.chart .bar:nth-child(5) i{background:#3a8bb8}.chart .bar:nth-child(8) i{background:#138774}
+.clips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.clips>div{background:#f4f7fb;padding:16px;border-radius:11px}.clips h4{margin:0 0 8px;font-size:16px}.clips audio{display:block;width:100%;height:38px}#refs{line-height:2.15;overflow-wrap:anywhere}footer{font-size:13px;color:var(--gray)}
+@media(max-width:720px){section{padding:20px 16px}main,header>div,nav>div{padding-left:12px;padding-right:12px}header{padding:23px 0}.summary{grid-template-columns:1fr 1fr}h2{font-size:20px}body{font-size:15px}.chart{grid-template-columns:85px 1fr 86px;font-size:13px;gap:8px}.clips{grid-template-columns:1fr}nav>div{gap:18px}}
+@media print{html,header{background:white;color:black}header{padding:0}header p,header .kicker,.summary small{color:#34455a}section{border:none;margin:0;padding:16px 0}h2,h3{break-after:avoid}.scroll{overflow:visible}table{font-size:10px}th,td{padding:4px}nav,.actions,.clips,details,#refs{display:none}main,header>div{padding:0}tr,table,.note,.chart,.summary{break-inside:avoid}body{font-size:12px}.summary strong{font-size:21px}}
+</style></head><body>
+<header><div><p class="kicker">计算机网络课程项目　 /　近景助手 0.7.1　 /　第一轮实测</p>
+<h1>连续取景如何影响蓝牙视觉问答</h1>
+<p>红米 3 · Android 5.1.1　与 Windows 电脑通过经典蓝牙通信。取景、压缩和发送在手机完成，识图在电脑完成。</p>
+@@byline@@<div class="summary">@@headline@@</div></div></header>
+<nav><div><a href="#clock">01 对时</a><a href="#frames">02 关键帧与压缩</a><a href="#pixel">03 清晰度</a><a href="#power">04 耗电与设备</a><a href="#model">05 两种问答</a><a href="#voice">06 中文试听</a><a href="#noise">07 环境噪声</a><a href="#source">复核数据</a></div></nav>
+<main>
+<section id="clock"><h2><em>01</em>把手机时间换算到电脑时钟</h2>
+<p>手机每轮发出 9 次探针，前 8 次估计偏移，第 9 次独立核对。批次 @@old@@ 共有 <b>@@good@@ / @@rounds@@ 轮</b>通过，两端偏移可行区间的半宽中位数为 <b>@@half@@ 毫秒</b>，最大为 @@wide@@ 毫秒。长测批次截至结束时另有 @@clock_count@@ 轮有效对时，半宽中位数为 @@radius@@ 毫秒。</p>
+<p>把中间一轮留出，用相邻两轮的偏移做线性插值。在前批 @@out@@ 个留出点上，沿用前一次偏移时的绝对残差中位数为 @@prev@@ 微秒，插值后为 @@interp@@ 微秒。该残差只检验对时结果的内部一致性，链路不对称仍可引入共同偏差。毫秒级计时适合比较本轮几十至上百毫秒的时延差。</p>
+<details><summary>查看偏移符号、有效期和复核规则</summary><p>t₁、t₄ 为手机发送和接收时刻，t₂、t₃ 为电脑接收和发回时刻。若一轮内偏移稳定且传输时间非负，手机减电脑的时间差 δ 位于 [t₁−t₂, t₄−t₃]。对 8 个区间取交集，用交集中点作为估计。第 9 个区间须与其相交。电脑时刻估计值等于手机时间戳减 δ。</p>
+<p>程序保留两端单调时钟，不调整系统时间。未通过复核或距离当轮对时超过 70 秒时，实时记录不转换。离线插值只使用间隔不超过 150 秒的有效相邻测量，超出范围留空。同一手机上测得的发送和回答时长不必扣除跨机偏移。</p></details></section>
+<section id="frames"><h2><em>02</em>同一组三帧能少传多少，能快多少</h2>
+<p>红米连续取景并保留最近最多 10 帧。提问时取出三帧，长边 640 像素，设定间隔 500 毫秒，本轮实际间隔为 @@gaps@@ 毫秒。反复使用这组三帧和同一个文字问题，三种编码轮换先后次序，共 @@total@@ 次问答，组成 @@n@@ 个匹配组，另一次预热不计入统计。</p>
+<div class="actions" id="choice"><button aria-pressed="true">图像载荷</button><button aria-pressed="false">收齐确认</button><button aria-pressed="false">含准备首字</button></div>
+<div class="chart" id="chart" aria-live="polite"></div>
+@@beam@@
+<p class="meta">时间单位为毫秒，各列分别取中位数。载荷含画面组头、逐帧时间和长度，不含控制消息、底层分包和链路重传。</p>
+<p>自适应压缩把 @@base_bytes@@ 字节降至 @@adaptive_bytes@@ 字节，节省 <b>@@save@@%</b>。逐组三次相邻请求配对，自适应相对整图的收齐确认中位数@@transfer@@ 毫秒，含准备的首字中位数<b>@@first@@ 毫秒</b>，@@wins@@ / @@n@@ 组更快。配对差的中位数与两列中位数之差可能不同。</p>
+<p>本次静态片段中，后两帧均能复用，普通背景复用和自适应传输量相同。@@short@@ 这些轮次重复使用少数画面，不能当成同等数量的独立场景。尚未测量头部快速移动时的实拍正确率。</p>
+<details><summary>计时从哪里开始</summary><p>收齐确认从手机发出问答请求起算，直到电脑校验完图像组并回执。发送至首字还包含重建、模型推理及第一段有效文字回传。含准备首字在长测中从读取冻结画面准备编码起算，含编码、摘要和链路探测。现场拍照从选帧动作开始，语音从松手起算。帧时间为应用读取相机预览的时间，不能视为传感器曝光时间。长测重复用图，照片年龄不能直接当成传输耗时。</p></details>
+<h3>复用背景会不会丢掉小目标</h3>
+<p>在可控制的 640 像素合成场景中，让中央 4×6 像素区域仅在中间帧发生变化。比较解码后该区域 RGB 平均绝对误差，范围 0 至 255，越低越好。</p>
+@@quality@@
+<p>普通复用漏掉了细节。自适应检测触发局部更新，细节误差与整图 JPEG 相同。这组试验使用手机的 Java 编码逻辑和桌面 JPEG 编码器，未计入蓝牙测速。</p>
+<h3>帧数与间隔的取舍</h3>
+<p>默认 3 帧、500 毫秒覆盖提问前约 1 秒。在近处操作、寻找短暂物体时，可用 4 帧、250 毫秒。希望回看更早的状态，可用 4 帧、1000 毫秒，但会跳过更多短事件。4 帧、500 毫秒适合需要完整回看 1.5 秒且电脑有余量的情况。</p>
+<details><summary>展开 9 档设置、108 组编码结果与覆盖率定义</summary>
+<p>在距末帧 0 至 1500 毫秒内，每隔 25 毫秒放置一次事件结束时刻，共 61 个位置。短事件持续 250 毫秒，半秒事件持续 500 毫秒。用理想采样时刻计算有至少一帧落入事件的比例。不同的事件分布会给出不同结果，采到事件不保证模型答对。总字节为静止、细节闪现、场景切换和局部移动四组相加。</p>@@samples@@</details></section>
+<section id="pixel"><h2><em>03</em>手机可选清晰度，默认保留 640 像素原图</h2>
+<p>在「拍照提问」向上滑到「连续取景」，可选长边 320、640、960 像素。电脑可按选项进行轻锐化或增强对比度。先收到原始 JPEG 再处理，同一分辨率的三种处理方式上行字节相同。</p>
+@@vision@@
+<p>使用同一批 50 张单帧合成题图，3 种分辨率与 3 种处理方式共 450 次本地问答。640 像素原图答对 32 题。对同一批题轻锐化纠正了 2 题，同时让 3 题变错。增强对比度纠正了 1 题，让 6 题变错。960 像素原图只差 1 题，没有充分依据认定两个档位存在稳定的准确率差异。</p>
+<p class="meta">这是当前版本的独立复测，原有 50 题正式结果仍单独保存。手机输出的是目标像素尺寸，真实细节还受取景源、对焦和运动模糊影响。</p></section>
+<section id="power"><h2><em>04</em>手机实际耗电与设备选择</h2>
+<p>接收端始终使用本地模型。手机拔线后保持亮屏、蓝牙连接、持续取景和环形缓冲，交替运行六个约 100 秒的窗口。比较每组内取景和连续问答的整机电池端功率，顺序依次为先取景、先问答、先取景。未录音或播放答案。</p>
+@@etable@@
+<p>@@nvalid@@ 组有效。按各段时长加权后，取景约 <b>@@base@@ W</b>，连续问答约 <b>@@active@@ W</b>。各组的问答功率减去同组取景功率，乘问答时长，再合计除以有效回答总数，得到 <b>@@extra@@ J/次</b>。各组为 @@low@@ 至 @@high@@ J/次。</p>
+<div class="note warn">@@sensing@@。上报间隔接近 48 秒。程序每 0.5 秒读一次，重复的电流值不作为独立新测量。@@negative@@ 不据此分摊相机、压缩与无线电各自的功耗。</div>
+<details><summary>为什么前两轮短测不能用来估算能耗</summary>
+<p>第一轮红米仍接 USB。第二轮虽已拔线，电量计在 15 秒窗口内基本不更新，电荷和能量计数器也不可用。两轮都只保留传输对照。长测核对 <a href="https://developer.android.com/reference/android/os/BatteryManager">Android 电池接口</a>的外接电源标志为零。红米报告状态 4（未充电），放电时电流为正，记录该极性并用其幅值估算。</p>
+<p>微安乘毫伏再乘 10⁻⁹ 得到瓦。低频估计去掉每段沿用上一阶段的初始旧值，对每次更新时的瞬时功率取平均。表中「含滞后样本」改用全段梯形积分，包括沿用的旧电流，用作敏感性检查。两种估计都受电量计刷新时刻、温度和屏幕功耗影响，未用外接功率仪校准。</p></details>
+<h3>固定供电摄像机更适合先试，眼镜应按需唤醒</h3>
+<p>下表仅把本机实测的增量按提问频率折算，不含持续取景、待机、音频和电脑推理。平均附加功率等于每次增量乘每小时提问数再除以 3600。</p>
+@@rates@@
+<p><a href="https://www.ray-ban.com/usa/c/frequently-asked-questions-ray-ban-meta-smart-glasses">Ray-Ban Meta 第二代</a>标称中等使用最长 8 小时。若希望持续使用 8 小时，需要把设备待机、持续取景和上表增量相加后核对实际可用电量。手机屏幕的开销无法套用到眼镜上。建议采用按需唤醒或低功耗预览，实机验证唤醒前丢失画面的代价。</p>
+<p><a href="https://static.tp-link.com/upload/product-overview/2023/202312/20231215/Tapo%20C110%202.20%262.26%262.28_Datasheet.pdf#page=5">Tapo C110 的规格书</a>列出典型功耗 2 W、最大 4.5 W，适配器额定输出 9 V、0.6 A。固定供电、视角稳定且已有视频输入的设备适合先验证背景复用。额定输出不能直接当作可用余量，仍要检查峰值电流、散热和蓝牙能力。这两个产品只用作供电场景参照，未实机移植。</p></section>
+<section id="model"><h2><em>05</em>本地模型与 Codex 在线回答</h2>
+<p>默认在电脑运行 Qwen3-VL-2B-Instruct 的 Q4_K_M 量化版，由 llama.cpp 加载视觉投影与语言模型。手机离线即可提问。在线路径调用已登录的 <a href="https://developers.openai.com/codex/noninteractive/">Codex 命令行</a>，把多帧画面、相对时刻和问题文字交给 Codex。语音在电脑本地转写。工作台不接收独立视觉服务的密钥。</p>
+<p>断开手机，在工作台「本地模型 · 设置」选择回答方式后重连。在线首次提问需要手机确认，确认后重新提交。蓝牙长测全程使用本地模型，长测计时对应增加帧编号之前的版本。回环验证只使用合成色卡。</p>
+@@live@@
+@@smoke@@
+<p class="meta">回环由 Java 端发送三帧，接收电脑返回的文字。Codex 收齐完整回答后才回传。回环包含模型与应用层协议，不包含真实蓝牙射频链路。单次回环不能据此估计稳定性能。</p>
+<h3>模型能否分清先后画面</h3>@@temporal@@
+<p>按严格的颜色短答规则判分。附带角色名或解释的回答即使含有目标颜色，也不计为合格短答。小规模验证只说明这条路径能读取早期帧，复杂动态场景仍需更多样本。</p></section>
+<section id="voice"><h2><em>06</em>离线中文音色与停顿</h2>
+<p>Windows 中文音色和 <a href="https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html">离线 MeloTTS</a> 的三档语速各测试四类文字，每类 3 次，合计 48 次。软件对单个数字加上「数字」提示，编号按位念以保留开头的零，部分方位描述前增加句间停顿。</p>
+@@tts@@
+<p>表格比较的是热机合成时间。首轮整句样音中，系统音色在两分句之间约停 480 毫秒，标准音色约停 210 毫秒。前者停顿较长，后者衔接更快，但「编号」和「右边」的起音有时不够清楚。识别器复听时也有近音替换。舒缓和轻快两档并非只改变音频长度，停顿也会变化。</p>
+<div class="actions"><label for="textType">切换样音</label><select id="textType"><option>数字</option><option>编号</option><option>短语</option><option selected>整句</option></select><button id="blind" aria-pressed="false">隐藏音色对比</button></div>
+<div class="clips" id="clips"></div>
+<p class="meta">样音已内嵌，点击播放器才会发声。中间停顿按 10 毫秒窗口计算，低于本条最大均方根幅值 3.5% 的最长内部间隔计为停顿。机器复听结果用于排查发音，不代表真人评分。</p>
+@@recorded@@
+<p class="note">电脑合成后通过蓝牙发送完整音频，再由手机装载。音色变化同时影响合成时间和音频长度。手机静音检测仅校验装载，真正朗读时还会记录播放调用时间。本轮未在图书馆测试外放起声或组织真人盲听。</p></section>
+<section id="noise"><h2><em>07</em>周围人声比交通声更容易干扰提问</h2>
+<p>固定 50 张题图，用 9 条合成提问分别混入 <a href="https://github.com/microsoft/MS-SNSD">MS-SNSD</a> 的交谈与交通录音。每种噪声各取 3 个片段，设置 20、10、0 dB 三档信噪比。分贝越低，噪声相对越大。0 dB 表示两段信号的均方根幅值相同。</p>
+@@words@@
+<p>交谈声为 0 dB 时，有 12/27 条录音没有原样保留全部关键词，容易丢失「上中下」、颜色和「圆点」等信息。相对安静组逐题配对，24 个原本答对的题次变错，3 个反向纠正，正确率净降 14 个百分点。相同强度的交通噪声下，缺词录音为 1/27，答题正确率下降约 6.67 个百分点。</p>
+<p>较轻的交通噪声没有呈现单调变化。关键词保留也无法消除模型视觉判断错误。建议先显示识别文字，让用户能确认颜色、位置和编号，再决定是否重问。</p>
+<details><summary>查看抽样、复用与判分边界</summary><p>使用 Vosk 初识别与 SenseVoice 精听。去除标点后计算字符编辑距离，字错率为总编辑距离除以参考字数。原始组按 9 种提问核对 32 个指定词，噪声组重复 3 次为 96 个。缺词按原词未完整出现统计，不推断同义词或发音。</p>
+<p>实验共 171 条语音条件，950 个题次。相同图文输入复用同一回答，实际视觉推理 @@actual@@ 次。「变错 / 纠正」与相同题图的安静组比较。不同题图共享合成语音，多个噪声片段来自同一录音，不能当成独立用户或独立现场。手机麦克风、声源距离和真实房间混响未覆盖。</p></details></section>
+<section id="source"><h2>复核数据</h2>
+<p>蓝牙长测批次 <b>@@batch@@</b>。在电脑工作台点「数据审计」→「重新核对」，按批次选择实验即可查看汇总和逐条记录。下列文件链接需保留本地项目目录。正文、图表和试听音频可单独离线打开。</p>
+<div id="refs">@@evidence@@</div>
+<p class="meta">已保留原始单调时间戳、压缩类型、字节、能耗窗口和异常判定。现场画面与问题未嵌入本报告。</p></section>
+<footer>近景助手　·　第一轮实测　 /　实拍与合成对照分开统计</footer>
+</main>
+<script>
+const data=@@frames_data@@, samples=@@button_audio@@;
+const chart=document.getElementById('chart'),btns=[...document.querySelectorAll('#choice button')];
+function draw(i){
+ btns.forEach((b,j)=>b.setAttribute('aria-pressed',i===j));chart.replaceChildren();
+ const max=Math.max(...data.map(d=>d.values[i]));
+ for(const d of data){
+ const text=document.createElement('span');text.textContent=d.name;
+ const outline=document.createElement('div');outline.className='bar';
+ const bar=document.createElement('i');bar.style.width=(100*d.values[i]/max)+'%';outline.append(bar);
+ const value=document.createElement('strong');value.textContent=d.labels[i];chart.append(text,outline,value);
+ }}
+btns.forEach((b,i)=>b.onclick=()=>draw(i));draw(0);
+const group=document.getElementById('clips'),choice=document.getElementById('textType'),blind=document.getElementById('blind');
+let mask=false,order=[];
+function present(shuffle){
+ for(const el of group.querySelectorAll('audio'))el.pause();
+ group.replaceChildren();
+ if(shuffle||!order.length)order=samples[choice.value].slice();
+ if(shuffle&&mask)for(let k=order.length-1;k>0;k--){const j=Math.floor(Math.random()*(k+1));[order[k],order[j]]=[order[j],order[k]]}
+ order.forEach((s,i)=>{
+ const tile=document.createElement('div'),title=document.createElement('h4'),audio=document.createElement('audio'),info=document.createElement('small');
+ title.textContent=(i+1)+'　'+(mask?'待揭晓':s.name);
+ audio.controls=true;audio.preload='none';audio.src=s.audio;
+ audio.onplay=()=>group.querySelectorAll('audio').forEach(x=>{if(x!==audio)x.pause()});
+ info.textContent=mask?'试听后可揭晓音色':Number(s.duration).toFixed(2)+' 秒 · 复听转写　'+(s.asr||'未识别');
+ tile.append(title,audio,info);group.append(tile);
+ });
+}
+choice.onchange=()=>present(true);blind.onclick=()=>{mask=!mask;blind.setAttribute('aria-pressed',mask);blind.textContent=mask?'揭晓音色':'隐藏音色对比';present(mask)};present(true);
+</script></body></html>

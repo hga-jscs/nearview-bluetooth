@@ -32,6 +32,12 @@ class Kind(IntEnum):
     IMG_ACK=15
     CANCEL=16
     TRACE=17
+    SPEAK=18
+    REPLY_AUDIO=19
+    AUDIO_LOADED=20
+    SYNC=21
+    SYNC_END=22
+    METER=23
 
 
 def read_exact(conn, count):
@@ -110,8 +116,24 @@ class Recorder:
         self.batch=time.strftime("%Y%m%d-%H%M%S")+f"-{time.time_ns()%1000000:06d}"
         self.rows=[]
         self.images=None
+        self.clock=None
+        self.fresh=None
+
+    def frames(self,photo,req,mode,ready,first,done,release=-1):
+        if not hasattr(photo,"meta"):return
+        from .时钟同步 import record
+        corrected=self.clock.convert(photo.times)
+        trace={**photo.meta,**corrected,"请求":req,"模式":mode,"收齐毫秒":ready,
+               "首字毫秒":first,"全文毫秒":done,"提问至松手毫秒":release}
+        if trace["标记"]=="现场" and corrected and self.arrival>=corrected["校正采集微秒"][-1]-corrected["对时半宽微秒"]:
+            trace["末帧采样至电脑收齐毫秒"]=round((self.arrival-corrected["校正采集微秒"][-1])/1000,3)
+        record(self,"多帧",trace)
 
     def restore(self,data):
+        if data.startswith(b"NVS1"):
+            if self.clock is None:raise ValueError("请升级两端后再使用多帧")
+            from .多帧传输 import restore_group
+            return restore_group(data)
         if self.images is None:
             if data.startswith(b"NVF1"):raise ValueError("当前连接未启用差分画面")
             return data
@@ -148,9 +170,45 @@ class Recorder:
                               middle("含确认有效速率kbps"),middle("手机往返毫秒")))
 
 
-def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False):
+def send_speech(conn,report,req,answer,event):
+    """请求 0 为固定短句的静音检测。其余只能朗读刚刚完成的现场回答。"""
+    from .离线朗读 import synthesize
+    started=clock_us()
+    if report.voice_speed is not None:
+        from .自然朗读 import voice
+        pcm,engine=voice(answer,report.voice_speed)
+    else:pcm,engine=synthesize(answer),"系统音色"
+    ready=clock_us()
+    digest=hashlib.sha256(pcm).hexdigest().encode("ascii") if pcm else b""
+    send(conn,Kind.READY,req,data=digest)
+    count=0
+    for pos in range(0,len(pcm),4096):
+        send(conn,Kind.REPLY_AUDIO,req,count,pcm[pos:pos+4096])
+        count+=1
+    send(conn,Kind.DONE,req,count)
+    kind,r,seq,data=receive(conn)
+    play=None
+    if report.clock is not None and req and seq==1 and len(data)==8:
+        delay=struct.unpack("!q",data)[0]
+        if not -1<=delay<=45_000_000:raise ValueError("播放计时错误")
+        play=milliseconds(delay)
+        data=b""
+    if (kind,r,data)!=(Kind.AUDIO_LOADED,req,b"") or seq not in (0,1) or (seq and not pcm):
+        raise ValueError("手机音频确认无效")
+    result={"手机请求至播放调用毫秒":play,"音色":engine,"语速":report.voice_speed,"请求":req,"静音检测":req==0,"音频字节":len(pcm),"合成毫秒":milliseconds(ready-started),
+            "发送至手机装载确认毫秒":milliseconds(clock_us()-ready),"手机已装载":bool(seq)}
+    with (report.folder/(report.batch+"-朗读.jsonl")).open("a",encoding="utf8") as f:
+        f.write(json.dumps(result,ensure_ascii=False)+"\n")
+    event("reply_audio",result)
+
+
+def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed=None):
     """单连接顺序处理。仅记录设备版本和测量值，提问与图片不写入日志。"""
     report=Recorder(folder)
+    report.voice_speed=voice_speed
+    from .在线问答 import Codex,OnlineError
+    online=isinstance(api,Codex)
+    if api is not None and not online:raise ValueError("仅支持本地模型和 Codex")
     event=notify or (lambda name, data: None)
     req=previous=0
     row=None
@@ -161,6 +219,15 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False):
         hello=metadata(data)
         info=device_info(hello)
         settings={}
+        if not info["tts"] and type(hello.get("replyAudio")) is int and hello["replyAudio"]==1:
+            from .离线朗读 import available
+            if voice_speed is not None or available():
+                settings["replyAudio"]=1
+                info["replyAudio"]=1
+        if type(hello.get("series")) is int and hello["series"]==1:
+            from .时钟同步 import Clock
+            settings["series"]=info["series"]=1
+            report.clock=Clock()
         trial=None
         if type(hello.get("frameCodec")) is int and hello["frameCodec"]==1:
             from .画面重建 import Decoder
@@ -169,18 +236,38 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False):
             if api is None:report.images=Decoder()
             trial=CompressionTrial(report.folder,report.batch,"本机回环" if info["model"]=="Java 回环" else "蓝牙")
         if api is not None:
-            info.update({"推理方式":"API","视觉模型":api.model})
-            settings.update({"api":True,"batch":api.allow_batch})
+            if online and hello.get("codex")!=1:raise ValueError("请先更新手机端再启用 Codex")
+            info.update({"推理方式":"Codex","视觉模型":api.model})
+            settings["codex"]=1
         greeting=json.dumps(settings).encode("utf8") if settings else b""
         report.device(info)
         if api is not None:
             (report.folder/(report.batch+"-推理.json")).write_text(json.dumps(
-                {"推理方式":"API","模型":api.model,"批量回放":api.allow_batch},ensure_ascii=False,indent=2),encoding="utf8")
+                {"推理方式":info["推理方式"],"模型":api.model,"批量回放":api.allow_batch},ensure_ascii=False,indent=2),encoding="utf8")
         send(conn,Kind.READY,data=greeting)
         event("device",info)
+        reply=""
         while True:
             kind,req,seq,data=receive(conn)
+            received=clock_us()
             if report.images is not None:report.images.expire()
+            if report.clock is not None and req==0:
+                if kind in (Kind.SYNC,Kind.SYNC_END):
+                    report.clock.packet(conn,report,kind,seq,data,received,event)
+                    continue
+                if kind==Kind.METER and not seq:
+                    from .能耗 import receive_meter
+                    value=receive_meter(report,metadata(data),previous)
+                    if value:event("power",value)
+                    send(conn,Kind.DONE)
+                    continue
+            if kind==Kind.SPEAK:
+                if "replyAudio" not in settings or seq or data or (req and (req!=previous or not reply)):
+                    raise ValueError("朗读请求无效")
+                send_speech(conn,report,req,reply if req else "离线朗读已就绪。",event)
+                reply=""
+                continue
+            reply=""
             if kind==Kind.PING and not (req or seq or data):
                 send(conn,Kind.PONG)
                 continue
@@ -196,9 +283,10 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False):
             if meta.get("kind")=="mixed":
                 if meta.get("mode")=="window" and trial is None:raise ValueError("未协商窗口实验")
                 if api is not None and meta.get("mode")=="paired" and not api.allow_batch:
-                    raise ValueError("API 批量回放未启用，请先检查电脑模型设置")
+                    raise ValueError("在线模式不允许批量回放，请切换本地模型")
                 from .混合传输 import exchange
-                exchange(conn,report,req,meta,ask,event,start,info,enhanced=enhanced)
+                reply=exchange(conn,report,req,meta,ask,event,start,info,enhanced=enhanced)
+                if "replyAudio" not in settings:reply=""
                 continue
             task,size,rep=validate_begin(meta)
             row={"时间":time.strftime("%Y-%m-%d %H:%M:%S"),"连接批次":report.batch,"请求编号":req,
@@ -214,7 +302,8 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False):
                 index+=1
             if receive(conn)!=(Kind.END,req,index,b""):
                 raise ValueError("缺少结束标志")
-            row["电脑收包毫秒"]=milliseconds(clock_us()-start)
+            report.arrival=clock_us()
+            row["电脑收包毫秒"]=milliseconds(report.arrival-start)
             if hashlib.sha256(buf).hexdigest()!=meta["sha256"]:
                 raise ValueError("文件内容校验失败")
             send(conn,Kind.READY,req)
@@ -232,6 +321,7 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False):
                         row["电脑识图首字毫秒"]=milliseconds(clock_us()-started)
                     send(conn,Kind.TEXT,req,count,token.encode("utf-8"))
                     event("text",token)
+                    if "replyAudio" in settings and len(reply)<=160:reply+=token
                     count+=1
                 if not count:
                     raise ValueError("模型未返回答案")
@@ -251,6 +341,13 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False):
             report.record(complete)
             if task=="image" and hasattr(photo,"kind"):
                 complete.update({"帧型":photo.kind,"压缩方式":photo.method})
+                if hasattr(photo,"meta") and "encodingUs" in meta:
+                    enc,before=meta.get("encodingUs"),meta.get("beforeSendUs")
+                    if type(enc)!=int or type(before)!=int or not 0<=enc<=before<=180_000_000:
+                        raise ValueError("手机端准备时间无效")
+                    photo.meta.update({"编码毫秒":milliseconds(enc),"准备毫秒":milliseconds(before),
+                                       "含准备首字毫秒":milliseconds(before+first),"含准备全文毫秒":milliseconds(before+done)})
+                report.frames(photo,req,"拍照",milliseconds(ready),milliseconds(first),milliseconds(done))
             send(conn,Kind.DONE,req)
             event("result",complete)
     except Exception as error:
@@ -260,7 +357,7 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False):
             event("result",row)
         if not isinstance(error,(EOFError,ConnectionError)):
             try:
-                msg=str(error) if isinstance(error,ValueError) else "电脑端本轮失败，请检查电脑提示"
+                msg=str(error) if isinstance(error,(ValueError,OnlineError)) else "电脑端本轮失败，请检查电脑提示"
                 send(conn,Kind.ERROR,req,data=msg[:160].encode("utf-8"))
             except OSError:
                 pass

@@ -15,6 +15,15 @@ from 实验.核对结果 import read,process
 ROOT=Path(__file__).resolve().parents[1]
 TITLES=("压缩","窗口","调度","配对")
 METRICS={
+    "多帧":("各组平均图像载荷","平均字节",1024,"KiB"),
+    "对时":("对时偏移区间半宽 · 中位数","半宽中位毫秒",1,"ms"),
+    "能耗":("连续问答期间整机平均功率","问答瓦",1,"W"),
+    "朗读":("合成时间 · 中位数","合成中位毫秒",1,"ms"),
+    "环境噪声":("原始录音与两种 0 dB 噪声 · 答题正确率","正确率%",1,"%"),
+    "朗读对照":("各音色合成时间 · 中位数","合成中位毫秒",1,"ms"),
+    "多帧理解":("首字时间 · 中位数","首字中位毫秒",1,"ms"),
+    "关键帧对照":("500 ms 间隔 · 半秒事件覆盖率","半秒事件覆盖%",1,"%"),
+    "图像处理":("640 px · 答题正确率","正确率%",1,"%"),
     "现场":("回答首字 · 中位数","首字中位毫秒",1,"ms"),
     "语音":("本机问答 · 答对数","答对",1,"题"),
     "压缩":("图像传输总量","图像总字节",1024,"KiB"),
@@ -23,6 +32,15 @@ METRICS={
     "配对":("松手至回答首字 · 中位数","首字中位毫秒",1,"ms")
 }
 NOTES={
+    "多帧":"对照组按相同的采集时间戳匹配，预热不进汇总。拍照从开始发送计时，语音从松手计时。图中最多列出前四组。",
+    "对时":"前八次测量取偏移区间交集，最后一次独立复核。留出中间轮复算插值残差，用于评价相邻轮次的一致性，无法据此确定绝对时钟精度。",
+    "能耗":"仅估算手机电池端。每次增量用问答与持续取景的功率差乘问答时长，再除以完成次数。负值表示未检出增耗。",
+    "朗读":"播放调用记录的是手机启动音频播放的时刻。静音检测只验证装载，未测扬声器起声。",
+    "环境噪声":"固定 50 张题图，9 条合成提问，每类噪声取 3 个片段。下表列出全部强度。同图同转写复用模型回答。",
+    "朗读对照":"合成在电脑内存完成。每种音色 4 类文本各 3 次，首轮样音保存在原始文件夹。复听转写仅供排查。",
+    "多帧理解":"变化色卡分别追问第一和最后一帧。640 像素每种问法 4 题，960 像素每种问法仅 1 题。不含蓝牙时间。",
+    "关键帧对照":"4 个合成场景，时间覆盖取 61 个事件结束时刻，表示帧中能否采到该事件。未测模型理解和真机延迟。",
+    "图像处理":"在接收端对相同的题图处理，每种条件 50 题。用原始回答重新判分，不计蓝牙传输。",
     "现场":"语音从松手开始，拍照从手机发送开始。两种时间分别统计。验收不保存现场问答内容。",
     "语音":"本机文件对照，50 张题图共用 9 条不同的合成提问。精听耗时只计二次转写。",
     "压缩":"每种方式各 18 帧，含首次整图和场景切换。小目标误差为变化区域的平均绝对像素误差，越小越好。",
@@ -132,7 +150,9 @@ def collect_batches(root):
                 "未走蓝牙。已按录音摘要去重，复算转写差异和两组回答判分。"))
         except (ValueError,KeyError,IndexError,TypeError,OSError,ArithmeticError) as exc:
             batches.append(Batch(key,"语音",path,[],[],"需检查",str(exc)))
-    return sorted(batches,key=lambda b:(b.path.is_relative_to(root/"联测记录"),b.name,bool(b.summary)),reverse=True)
+    from .实测复核 import collect
+    batches.extend(collect(root,Batch))
+    return sorted(batches,key=lambda b:(b.path.is_relative_to(root/"联测记录") or b.path.is_relative_to(root/"在线记录"),b.name,bool(b.summary)),reverse=True)
 
 
 class Audit(QDialog):
@@ -163,7 +183,7 @@ class Audit(QDialog):
         self.bars=[]
         for i in range(4):
             line=stack(spacing=12);summary.addLayout(line)
-            title=label("",13,INK,True);title.setFixedWidth(105)
+            title=label("",13,INK,True);title.setFixedWidth(144)
             bar=QProgressBar();bar.setRange(0,1000);bar.setTextVisible(False);bar.setFixedHeight(9)
             bar.setStyleSheet("QProgressBar::chunk {background:"+[BLUE,"#4392C6",GREEN,"#9467D3"][i]+";border-radius:4px;}")
             value=label("",13,INK,True);value.setAlignment(Qt.AlignRight);value.setFixedWidth(120)
@@ -236,6 +256,9 @@ class Audit(QDialog):
             if batch.summary:
                 title,key,scale,unit=METRICS[batch.kind]
                 data=batch.summary
+                if batch.kind=="环境噪声":data=[r for r in data if r["信噪比dB"] in ("无","0")]
+                if batch.kind=="关键帧对照":data=[r for r in data if r["间隔毫秒"]==500]
+                if batch.kind=="图像处理":data=[r for r in data if str(r["长边"])=="640"]
                 if batch.kind=="调度":
                     data=[r for r in data if str(r["设定KiB"])=="120" and str(r["语音秒"])=="1"]
                     title="松手至收齐确认 · 120 KiB / 1 秒 · 中位数"
@@ -247,7 +270,7 @@ class Audit(QDialog):
                     values=[]
                     badge(self.state,"需检查","bad")
                     self.note.setText("指标格式异常，请检查原始表格。")
-                high=50 if batch.kind=="语音" else max([v for v in values if v is not None]+[.001])
+                high=100 if unit=="%" else 50 if batch.kind=="语音" else max([v for v in values if v is not None]+[.001])
                 for widgets,r,value in zip(self.bars,data,values):
                     tag,bar,num=widgets
                     tag.setText(str(r.get("方法") or r.get("策略") or (str(r.get("窗口KiB"))+" KiB")))
@@ -264,7 +287,7 @@ class Audit(QDialog):
         rows=(batch.summary if self.tabs.checkedId()==0 else batch.details) if batch else []
         self.grid.clear();self.grid.setRowCount(len(rows))
         self.count.setText(f"{len(rows)} 条    ·    横向滚动查看更多")
-        fields=[k for k in rows[0] if k not in ("链路","批次","机型")] if rows else []
+        fields=[k for k in dict.fromkeys(k for row in rows for k in row) if k not in ("链路","批次","机型")]
         if batch and batch.kind=="语音":
             priority=("方法","答对","读错","看不清","不同录音","逐字一致","字错率百分比","精听中位毫秒",
                       "编号","类别","参考答案","Vosk回答","SenseVoice回答","Vosk判定","SenseVoice判定","问题","Vosk","SenseVoice")

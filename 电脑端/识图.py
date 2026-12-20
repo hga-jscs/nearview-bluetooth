@@ -3,6 +3,7 @@ import io
 import threading
 from PIL import Image
 from .画面重建 import Rebuilt
+from .在线问答 import Codex, CodexVision
 
 
 def decode(jpeg):
@@ -17,6 +18,7 @@ def decode(jpeg):
 
 class Vision:
     def __init__(self,cpu=False,api=None):
+        if api is not None and not isinstance(api,Codex):raise ValueError("仅支持本地模型和 Codex")
         self.api=api
         self.cpu=cpu
         self.model=None
@@ -28,26 +30,28 @@ class Vision:
             if self.closed:
                 raise RuntimeError("已退出")
             if self.model is None:
-                if self.api is not None:
-                    from .视觉接口 import ApiModel
-                    self.model=ApiModel(self.api)
+                if isinstance(self.api,Codex):self.model=CodexVision()
                 else:
                     from .模型 import LocalModel
                     self.model=LocalModel(self.cpu).__enter__()
             return self.model.device
 
     def ask(self,jpeg,question):
-        image=decode(jpeg)
+        images=getattr(jpeg,'frames',None) or [decode(jpeg)]
         with self.lock:
             self.warmup()
             if self.closed:
                 raise RuntimeError("已退出")
-            if self.api is not None:
-                yield from self.model.ask(image,question)
+            if isinstance(self.api,Codex):
+                yield from self.model.ask(images,question,getattr(jpeg,"times",()))
             else:
                 import numpy as np
-                frame=np.ascontiguousarray(np.asarray(image)[:,:,::-1])
-                yield from self.model.ask([frame],question,limit=36)
+                frames=[np.ascontiguousarray(np.asarray(im)[:,:,::-1]) for im in images]
+                if len(frames)>1:
+                    stamps=jpeg.times
+                    delta=[round((v-stamps[-1])/1000) for v in stamps]
+                    question=f"各图相对最后一帧的采集时间（毫秒）为{delta}。"+question
+                yield from self.model.ask(frames,question,limit=36)
 
     def close(self):
         self.closed=True

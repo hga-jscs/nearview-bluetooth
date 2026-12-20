@@ -32,7 +32,7 @@ def exchange(conn,report,req,meta,ask,event,start,info,*,enhanced=False):
     folder=report.folder
     base={"batch":run,"request_id":req,"policy":policy,"sample":sample}
     source="本机回环" if info["model"]=="Java 回环" else "蓝牙"
-    if not pure and info.get("推理方式")=="API":source="蓝牙与视觉API"
+    if not pure and info.get("推理方式")=="Codex":source="蓝牙与Codex"
     row={"批次":run,"请求":req,"链路":source,"机型":info["model"],"模式":mode,"策略":policy,"样本":sample,
          "重复":meta["rep"],"设定KiB":meta["size"],"设定秒":meta["seconds"],"窗口字节":meta["window"] if policy=="D" else "",
          "图片字节":0,"音频字节":0,"松手前已写图字节":"","图片在途峰值":"","说话毫秒":"","图像就绪毫秒":"",
@@ -94,6 +94,7 @@ def exchange(conn,report,req,meta,ask,event,start,info,*,enhanced=False):
             else:raise ValueError("流状态非法")
         if not canceled:
             if pure and n!=meta["seconds"]*50:raise ValueError("回放音频帧数不一致")
+            report.arrival=clock_us()
             send(conn,K.READY,req)
             ready=clock_us()
             row["电脑收齐毫秒"]=ms(ready-start)
@@ -200,5 +201,8 @@ def exchange(conn,report,req,meta,ask,event,start,info,*,enhanced=False):
             report.images.clear()
         if mode=="voice" and not canceled and not problem and hasattr(restored,"kind"):
             row.update({"帧型":restored.kind,"压缩方式":restored.method})
+            if row["结果"]=="通过":
+                report.frames(restored,req,"语音",row["松手至确认毫秒"],row["松手至首字毫秒"],row["松手至全文毫秒"],row["说话毫秒"])
         event("mixed",row)
     send(conn,K.DONE,req)
+    return answer if mode=="voice" and not canceled and not problem else ""
