@@ -5,5 +5,6 @@
 *.png binary
 *.jpg binary
 *.pcm binary
+*.bin binary
 *.zip binary
 **/assets/*.txt -text whitespace=cr-at-eol

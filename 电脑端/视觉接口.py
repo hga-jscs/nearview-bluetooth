@@ -1,5 +1,6 @@
 """可选视觉 API。配置由桌面端持有，手机无须安装服务商 SDK 或保管密钥。"""
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import urlsplit
 import base64
 import io
@@ -19,6 +20,43 @@ BAILIAN_MODEL = "qwen3.5-flash"
 
 class ApiError(ValueError):
     """消息可以安全展示。不要传入远端响应正文、请求内容或令牌。"""
+
+
+class ApiLimitError(ApiError):
+    """输出被截断。单独记录异常类型，以区别于网络故障。"""
+
+
+def _unprotect(blob):
+    """用当前 Windows 用户的 DPAPI 解密。明文不经过命令行或临时文件。"""
+    import ctypes as ct
+    class Blob(ct.Structure):
+        _fields_=[("size",ct.c_uint32),("data",ct.c_void_p)]
+    buf=ct.create_string_buffer(blob)
+    source=Blob(len(blob),ct.addressof(buf))
+    result=Blob()
+    if not ct.windll.crypt32.CryptUnprotectData(ct.byref(source),None,None,None,None,1,ct.byref(result)):
+        raise ApiError("无法读取本机的视觉接口配置")
+    try:
+        return ct.string_at(result.data,result.size)
+    finally:
+        ct.memset(result.data,0,result.size)
+        ct.windll.kernel32.LocalFree(ct.c_void_p(result.data))
+
+
+def saved_api(workspace):
+    """只在保存该配置的项目里启用，显式设置的环境变量优先。"""
+    home=os.getenv("LOCALAPPDATA")
+    if os.name!="nt" or not home or os.getenv("NEARVIEW_API_KEY"):return None
+    path=Path(home)/"离线眼镜实验"/"视觉接口.dat"
+    try:
+        if not path.is_file():return None
+        if not 0<path.stat().st_size<=32768:raise ValueError
+        item=json.loads(_unprotect(path.read_bytes()))
+        if not all(isinstance(item[k],str) for k in ("workspace","base","model","key")):raise ValueError
+        if Path(item["workspace"])!=Path(workspace).resolve():return None
+        return ApiConfig(item["base"],item["model"],item["key"])
+    except (OSError,ValueError,KeyError,TypeError):
+        raise ApiError("本机视觉接口配置读取失败，已使用本地模型。") from None
 
 
 @dataclass(frozen=True)
@@ -90,8 +128,9 @@ def _piece(packet):
     first=choices[0]
     if not isinstance(first,dict):raise ApiError("视觉接口返回格式不匹配")
     reason=first.get("finish_reason")
-    if reason in ("content_filter","length","tool_calls","error"):
-        raise ApiError("未收到完整文字回答")
+    if reason=="length":raise ApiLimitError("回答达到长度上限，请换个简短问法")
+    if reason=="content_filter":raise ApiError("服务未提供此内容的回答")
+    if reason in ("tool_calls","error"):raise ApiError("未收到完整文字回答")
     msg=first.get("delta") or first.get("message") or {}
     if not isinstance(msg,dict):raise ApiError("接口不支持此回答格式")
     content=msg.get("content") or ""
@@ -167,19 +206,26 @@ class ApiModel:
                         {"role":"user","content":parts}]}
         if self.config.is_bailian and self.config.model.startswith(("qwen3.5-","qwen3.6-","qwen3-vl-plus")):
             payload["enable_thinking"]=False
+        if self.config.model.lower().startswith(("deepseek-v4","deepseek-flash")):
+            # 不同网关分别识别这两个开关。为多帧辨物留足生成空间，仍只要求一句话。
+            payload.update(thinking={"type":"disabled"},reasoning_effort="none",max_tokens=1536)
         headers={"Accept":"text/event-stream, application/json"}
         if self.config.key:headers["Authorization"]="Bearer "+self.config.key
         try:
-            total=0;seen=False
+            total=0;pending=""
             with self.lock,self.http.post(self.config.endpoint,json=payload,headers=headers,
                     stream=True,timeout=(6,35),allow_redirects=False) as response:
                 for part in _read(response,time.monotonic()+75):
-                    if not seen and not part.strip():continue
-                    seen=True
+                    if not total and not part.strip():continue
                     total+=len(part)
                     if total>4096:raise ApiError("回答过长，请缩短问题")
-                    for start in range(0,len(part),512):yield part[start:start+512]
-            if not seen:raise ApiError("接口没有返回有效文字，请检查模型和思考模式")
+                    # 红米最多读 256 包（含结束包）。短答逐字回传，长答合并小片段。
+                    pending+=part
+                    if total<=96 or len(pending)>=32:
+                        for start in range(0,len(pending),512):yield pending[start:start+512]
+                        pending=""
+            if pending:yield pending
+            if not total:raise ApiError("接口没有返回有效文字，请检查模型和思考模式")
         except ApiError:raise
         except requests.Timeout:raise ApiError("API 超时，请检查网络或服务地址") from None
         except requests.RequestException:raise ApiError("API 无法连接或响应中途断开") from None

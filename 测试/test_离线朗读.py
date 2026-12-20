@@ -4,12 +4,55 @@ import queue
 import shutil
 import socket
 import subprocess
+import threading
 
 import pytest
 
 from 电脑端 import 混合传输, 离线朗读
 from 电脑端.传输 import Kind, receive, send, serve
 from .test_transport import Stream, ROOT
+
+
+@pytest.mark.parametrize("speed,reply,expected",[(1.0,1,True),(None,1,False),(1.0,0,False)])
+def test_prepare_phone_voice(tmp_path,monkeypatch,speed,reply,expected):
+    from 电脑端 import 自然朗读
+    called=[]
+    monkeypatch.setattr(自然朗读,"warm_in_background",lambda:called.append(True))
+    monkeypatch.setattr(离线朗读,"available",lambda:True)
+    request=Stream()
+    hello=dict(model="test",android="5",sdk=22,tts=True,voiceChoice=1,replyAudio=reply)
+    send(request,Kind.HELLO,data=json.dumps(hello).encode())
+    send(request,Kind.PING)
+    response=Stream()
+    request.sendall=response.sendall
+    serve(request,tmp_path,voice_speed=speed)
+    assert called==([True] if expected else [])
+    assert receive(response)[0]==Kind.READY
+    assert receive(response)==(Kind.PONG,0,0,b"")
+    assert not response.data and not list(tmp_path.glob("*-朗读.jsonl"))
+
+
+def test_voice_warmup_does_not_block_or_speak(monkeypatch):
+    from 电脑端 import 自然朗读
+    import functools
+    started=threading.Event()
+    release=threading.Event()
+    done=threading.Event()
+    @functools.lru_cache(maxsize=1)
+    def engine():
+        started.set()
+        release.wait(3)
+        done.set()
+        return object()
+    monkeypatch.setattr(自然朗读,"_engine",engine)
+    try:
+        自然朗读.warm_in_background()
+        assert started.wait(2) and not done.is_set()
+    finally:
+        release.set()
+        assert done.wait(2)
+    自然朗读.warm()
+    assert engine.cache_info().misses==1
 
 
 def test_voice_fallback(monkeypatch):

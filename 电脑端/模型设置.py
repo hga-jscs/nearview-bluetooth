@@ -57,7 +57,7 @@ class ModelSettings(QDialog):
         self.api_fields.setVisible(mode==2)
         self.note.setText(("本地推理无需互联网。手机端可在设置中选择每次问答的模型。",
                            "手机确认后，画面和问题文字会交给 Codex，使用现有登录和额度。录音留在本机。",
-                           "密钥只保留在电脑内存。更换服务地址请重新填密钥。手机确认后才发图提问，可能计费。")[mode])
+                           "此处修改仅本次运行有效。更换服务地址请重新填密钥。手机确认后才发图提问，可能计费。")[mode])
     def apply(self):
         if self.mode.currentIndex()==2:
             try:self.config=ApiConfig(self.base.text(),self.model.text(),self.key.text())

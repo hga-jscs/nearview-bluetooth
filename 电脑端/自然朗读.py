@@ -1,5 +1,6 @@
 """按需加载离线中文 MeloTTS，统一为 16 kHz PCM。"""
 import functools
+import os
 import re
 import threading
 from .模型 import MODEL
@@ -19,10 +20,22 @@ def _engine():
     if not available():raise RuntimeError("未安装离线中文音色")
     v=s.OfflineTtsVitsModelConfig(model=str(FOLDER/"model.onnx"),tokens=str(FOLDER/"tokens.txt"),
                                  lexicon=str(FOLDER/"lexicon.txt"))
-    return s.OfflineTts(s.OfflineTtsConfig(model=s.OfflineTtsModelConfig(vits=v,num_threads=4,provider="cpu")))
+    # 给蓝牙、界面和同时工作的识别模块留出资源，短句合成最多用八线程。
+    threads=8 if (os.cpu_count() or 4)>=16 else 4
+    return s.OfflineTts(s.OfflineTtsConfig(model=s.OfflineTtsModelConfig(vits=v,num_threads=threads,provider="cpu")))
 
 def warm():
     with LOCK:_engine()
+
+def warm_in_background():
+    """手机支持回传音频时提前加载。只加载模型，不合成、缓存或播放回答。"""
+    if _engine.cache_info().currsize:return
+    def load():
+        try:warm()
+        except Exception:
+            # 首次请求仍会重试，失败时沿用系统音色回退。
+            pass
+    threading.Thread(target=load,name="MeloTTS",daemon=True).start()
 
 def spoken(text):
     # 问答中编号按位读，保留开头的零。避免离线词表丢掉阿拉伯数字。

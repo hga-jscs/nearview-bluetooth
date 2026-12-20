@@ -53,6 +53,38 @@ def test_online_restricted(monkeypatch):
     assert 在线问答.read_result(json.dumps(msg).encode())=="蓝色"
     with pytest.raises(在线问答.OnlineError):在线问答.read_result(b'{"item":{"type":"command_execution"}}')
 
+def test_desktop_codex(tmp_path,monkeypatch):
+    # 从快捷方式启动时，PATH 中可能没有 Codex，也没有权限列出 WindowsApps。
+    roots=[tmp_path/"商店应用 1",tmp_path/"商店应用 2"]
+    binaries=[root/"app/resources/codex.exe" for root in roots]
+    for binary in binaries:
+        binary.parent.mkdir(parents=True)
+        binary.touch()
+    calls=[]
+    def lookup(args,**kwargs):
+        assert "Get-AppxPackage -Name OpenAI.Codex" in args[-1]
+        root=roots[len(calls)]
+        calls.append(args)
+        return subprocess.CompletedProcess(args,0,(str(root)+"\r\n").encode("utf-8-sig"))
+    monkeypatch.setattr(在线问答,"_app_cli",None)
+    monkeypatch.setattr(在线问答.subprocess,"run",lookup)
+    monkeypatch.setattr(在线问答.shutil,"which",lambda name:None)
+    if 在线问答.os.name=="nt":
+        from 电脑端.识图 import AnswerChoices,Vision
+        assert AnswerChoices(Vision()).offer()=={"routes":3,"defaultRoute":0}
+        assert 在线问答.executable()==str(binaries[0])
+    assert 在线问答._windows_codex()==binaries[0]
+    assert len(calls)==1
+    binaries[0].unlink()
+    assert 在线问答._windows_codex()==binaries[1]
+
+def test_desktop_codex_timeout(monkeypatch):
+    def timeout(args,**kwargs):
+        raise subprocess.TimeoutExpired(args,kwargs["timeout"])
+    monkeypatch.setattr(在线问答,"_app_cli",None)
+    monkeypatch.setattr(在线问答.subprocess,"run",timeout)
+    assert 在线问答._windows_codex() is None
+
 def run_series(tmp_path,monkeypatch,vision=None,config=None):
     class Speech:
         def __init__(self,partial):self.q=queue.Queue()

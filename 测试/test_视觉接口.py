@@ -3,6 +3,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 import socket
@@ -111,6 +112,59 @@ def test_bailian(monkeypatch):
         assert kw["json"]["enable_thinking"] is False and not kw["allow_redirects"]
     finally:v.close()
 
+def test_deepseek_short_and_long_answers(endpoint,monkeypatch):
+    from 电脑端 import 视觉接口
+    base,calls=endpoint
+    v=ApiModel(ApiConfig(base,"deepseek-v4-flash",TEST_KEY))
+    try:
+        image=Image.open(io.BytesIO(PHOTO))
+        assert "".join(v.ask([image]*3,"这是什么？"))=="黄色"
+        payload=calls[0][2]
+        assert payload["thinking"]=={"type":"disabled"} and payload["reasoning_effort"]=="none"
+        assert payload["max_tokens"]>=1024
+        monkeypatch.setattr(视觉接口,"_read",lambda *args:iter("字"*4096))
+        parts=list(v.ask(image,QUESTION))
+        assert parts[0]=="字" and "".join(parts)=="字"*4096 and len(parts)<255
+    finally:v.close()
+
+def test_failed_photo_then_next_on_same_connection(tmp_path):
+    from 电脑端.视觉接口 import _piece
+    from .test_transport import start
+    def ask(photo,question):
+        if question=="截断":
+            _piece({"choices":[{"finish_reason":"length"}]})
+        if question=="中断":
+            yield "未完成"
+            raise ApiError("响应中断")
+        yield "鼠标"
+    phone,worker,errors=start(tmp_path,ask)
+    with phone:
+        for req,(question,expected) in enumerate([("截断","达到长度上限"),("中断","回答不完整"),("这是什么","鼠标")],1):
+            send(phone,K.PING)
+            assert receive(phone)==(K.PONG,0,0,b"")
+            meta=dict(kind="image",length=len(PHOTO),sha256=hashlib.sha256(PHOTO).hexdigest(),question=question,repeat=0)
+            send(phone,K.BEGIN,req,data=json.dumps(meta).encode())
+            for i in range(0,len(PHOTO),1024):send(phone,K.DATA,req,i//1024,PHOTO[i:i+1024])
+            send(phone,K.END,req,(len(PHOTO)+1023)//1024)
+            assert receive(phone)==(K.READY,req,0,b"")
+            parts=[]
+            while True:
+                kind,r,seq,chunk=receive(phone)
+                assert r==req and seq==len(parts)
+                if kind==K.DONE:break
+                assert kind==K.TEXT
+                parts.append(chunk)
+            assert expected in b"".join(parts).decode()
+            send(phone,K.RESULT,req,data=TIMES.pack(1000,2000,3000,4000))
+            assert receive(phone)==(K.DONE,req,0,b"")
+    worker.join(4)
+    assert not worker.is_alive() and not errors
+    import csv
+    with next(tmp_path.glob("*.csv")).open(encoding="utf-8-sig") as f:rows=list(csv.DictReader(f))
+    assert [r["结果"] for r in rows]==["失败","失败","通过"]
+    assert rows[0]["异常类型"]=="ApiLimitError" and rows[2]["手机首字毫秒"]=="3.0"
+    assert all(not r["手机首字毫秒"] and not r["电脑识图首字毫秒"] and not r["手机全文毫秒"] for r in rows[:2])
+
 def test_photo_wire_to_codex(endpoint,tmp_path,monkeypatch):
     base,calls=endpoint
     old=ApiConfig(base,"stream",TEST_KEY)
@@ -147,6 +201,37 @@ def test_photo_wire_to_codex(endpoint,tmp_path,monkeypatch):
     assert requests==[(1,QUESTION)]
     for path in tmp_path.iterdir():
         b=path.read_bytes();assert TEST_KEY.encode() not in b and QUESTION.encode() not in b
+
+@pytest.mark.skipif(os.name!="nt",reason="Windows 用户配置")
+def test_saved_api_is_local_and_does_not_probe(endpoint,tmp_path,monkeypatch):
+    from 电脑端 import 视觉接口
+    from 电脑端.工作台 import Desk,QApplication,ROOT,startup
+    from 电脑端.识图 import AnswerChoices
+    base,calls=endpoint
+    monkeypatch.setenv("LOCALAPPDATA",str(tmp_path))
+    monkeypatch.delenv("NEARVIEW_API_KEY",raising=False)
+    monkeypatch.setattr("电脑端.识图.executable",lambda:"codex")
+    path=tmp_path/"离线眼镜实验"/"视觉接口.dat"
+    assert 视觉接口.saved_api(ROOT) is None
+    path.parent.mkdir()
+    path.write_bytes(b"invalid")
+    with pytest.raises(ApiError):视觉接口.saved_api(ROOT)
+    data=dict(base=base,model="stream",key=TEST_KEY,workspace=str(ROOT))
+    monkeypatch.setattr(视觉接口,"_unprotect",lambda blob:json.dumps(data).encode())
+    assert 视觉接口.saved_api(tmp_path) is None
+    app=QApplication.instance() or QApplication([])
+    w=Desk(folder=tmp_path/"联测记录",peers=lambda:("test",[]))
+    try:
+        monkeypatch.setattr("电脑端.工作台.QTimer.singleShot",lambda *a:pytest.fail("启动时不应触发 API 测速"))
+        startup(w,True)
+        assert w.api==w.api_config==ApiConfig(base,"stream",TEST_KEY)
+        choices=AnswerChoices(w.vision,w.api_config)
+        assert choices.offer()["defaultRoute"]==2 and TEST_KEY not in str(choices.offer())
+        with pytest.raises(ValueError):choices.select({"route":2},True)
+        assert not calls
+        monkeypatch.setenv("NEARVIEW_API_KEY",TEST_KEY)
+        assert 视觉接口.saved_api(ROOT) is None
+    finally:w.close()
 
 def test_dialog_never_sends_by_default(endpoint,tmp_path,monkeypatch):
     monkeypatch.setattr("电脑端.模型设置.executable",lambda:"codex")

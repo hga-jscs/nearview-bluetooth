@@ -49,6 +49,7 @@ def validate_visual():
 def validate_assets():
     index={i["文件"]:i for i in read(ROOT/"实验/回放清单.csv")}
     file=ROOT/"手机端/近景助手.apk"
+    check({p.name for p in ASSETS.iterdir() if p.is_file()}==set(index),"手机素材目录与回放清单不一致")
     for name,row in index.items():
         path=ASSETS/name
         check(filehash(path)==row["SHA256"] and path.stat().st_size==int(row["字节"]),name+" 源素材已变化")
@@ -221,7 +222,7 @@ def process(path,labels,assets,write=dump):
     return full
 def run():
     labels=validate_visual();assets=validate_assets()
-    for folder in [ROOT/"本机检查",ROOT/"联测记录",ROOT/"接口记录"]:
+    for folder in [ROOT/"本机检查",ROOT/"联测记录",ROOT/"在线记录",ROOT/"接口记录"]:
         total=sum(process(p,labels,assets) for p in sorted(folder.rglob("*-混合.csv")))
         for path in sorted(folder.rglob("*-压缩逐帧.csv")):
             from 电脑端.压缩实验 import COUNT,verify

@@ -1,4 +1,5 @@
-﻿param([switch]$Local,[switch]$Speech,[switch]$EnhancedSpeech)
+﻿param([switch]$Local,[switch]$Speech,[switch]$EnhancedSpeech,[switch]$Full)
+if($Full){$Local=$true;$EnhancedSpeech=$true}
 if($EnhancedSpeech){$Speech=$true}
 $ErrorActionPreference='Stop'
 $env:PYTHONUTF8='1'
@@ -24,7 +25,7 @@ if(!(Test-Path -LiteralPath $python)){
 }
 Invoke-Checked $python @('-c','import sys; assert sys.version_info[:2]==(3,11) and sys.maxsize>2**32')
 $requirements=if($Local){'本地推理依赖.txt'}else{'requirements.txt'}
-$packages=@('-r',$requirements)
+$packages=@('-r',$requirements,'-c','开发说明\依赖版本.txt')
 if($Speech -and !$Local){$packages+='vosk==0.3.45'}
 if($EnhancedSpeech){$packages+='sherpa-onnx==2.0.4'}
 if($useUv){
@@ -37,4 +38,8 @@ if ($Local -or $Speech) {
     Invoke-Checked $python @('-B','-m','电脑端.安装语音')
 }
 if($EnhancedSpeech){Invoke-Checked $python @('-B','-m','电脑端.安装精听')}
+if($Full){
+    Invoke-Checked $python @('-B','-m','电脑端.安装朗读')
+    Invoke-Checked $python @('-B','-m','电脑端.安装视觉')
+}
 Write-Host "开发环境就绪。使用 $python 启动。"

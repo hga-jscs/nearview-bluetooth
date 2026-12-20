@@ -589,6 +589,21 @@ class Desk(QMainWindow):
     def closeEvent(self,event):
         self.closed=True;self.stop("已退出");self.vision.close();event.accept()
 
+def startup(desk,warmup):
+    from .视觉接口 import ApiError,saved_api
+    try:config=saved_api(ROOT)
+    except ApiError as exc:
+        desk.note(str(exc))
+        return
+    if config is not None:
+        desk.set_model(config)
+        # API 模式的「测速一次」会对外发送题图，不能由启动参数触发。
+        return
+    if warmup:
+        from .模型 import LLAMA,QWEN,VISION
+        if all(p.is_file() for p in (LLAMA,QWEN,VISION)):QTimer.singleShot(60,desk.prepare)
+        else:desk.note("未安装本地权重，可先点「本地模型 · 设置」切换Codex，或直接测速。")
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--cpu",action="store_true");p.add_argument("--warmup",action="store_true")
@@ -596,11 +611,7 @@ def main():
     p.add_argument("--seconds",type=int,default=120)
     args=p.parse_args()
     app=QApplication([sys.argv[0]]);app.setStyle("Fusion")
-    desk=Desk(args.cpu);desk.showNormal()
-    if args.warmup:
-        from .模型 import LLAMA,QWEN,VISION
-        if all(p.is_file() for p in (LLAMA,QWEN,VISION)):QTimer.singleShot(60,desk.prepare)
-        else:desk.note("未安装本地权重，可先点「本地模型 · 设置」切换Codex，或直接测速。")
+    desk=Desk(args.cpu);startup(desk,args.warmup);desk.showNormal()
     if args.connect:QTimer.singleShot(100,lambda:desk.connect_named(args.connect,args.seconds if args.wait else 0))
     sys.exit(app.exec())
 

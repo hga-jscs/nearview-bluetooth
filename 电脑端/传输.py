@@ -213,7 +213,7 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
     report=Recorder(folder)
     report.voice_speed=voice_speed
     from .在线问答 import Codex,OnlineError
-    from .视觉接口 import ApiConfig
+    from .视觉接口 import ApiConfig,ApiError
     online=isinstance(api,Codex)
     if api is not None and not (online or isinstance(api,ApiConfig) and choices is not None):
         raise ValueError("API 需要手机选择并明确确认")
@@ -270,6 +270,9 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
                 {"推理方式":info["推理方式"],"模型":api.model,"批量回放":api.allow_batch},ensure_ascii=False,indent=2),encoding="utf8")
         send(conn,Kind.READY,data=greeting)
         event("device",info)
+        if voice_speed is not None and settings.get("replyAudio"):
+            from .自然朗读 import warm_in_background
+            warm_in_background()
         reply=""
         while True:
             kind,req,seq,data=receive(conn)
@@ -338,6 +341,7 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
             if hashlib.sha256(buf).hexdigest()!=meta["sha256"]:
                 raise ValueError("文件内容校验失败")
             send(conn,Kind.READY,req)
+            problem=""
             if task=="image":
                 if current_ask is None:
                     raise ValueError("当前未启用识图")
@@ -352,16 +356,26 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
                 event("photo",(photo,meta["question"]))
                 started=clock_us()
                 count=0
-                for token in current_ask(photo,meta["question"]):
-                    if not token or (not count and not token.strip()):
-                        continue
-                    if not count:
-                        row["电脑识图首字毫秒"]=milliseconds(clock_us()-started)
-                    stage="回答回传"
-                    send(conn,Kind.TEXT,req,count,token.encode("utf-8"))
-                    stage="模型推理"
-                    event("text",token)
-                    if "replyAudio" in settings and len(reply)<=160:reply+=token
+                try:
+                    for token in current_ask(photo,meta["question"]):
+                        if not token or (not count and not token.strip()):
+                            continue
+                        if not count:
+                            row["电脑识图首字毫秒"]=milliseconds(clock_us()-started)
+                        stage="回答回传"
+                        send(conn,Kind.TEXT,req,count,token.encode("utf-8"))
+                        stage="模型推理"
+                        event("text",token)
+                        if "replyAudio" in settings and len(reply)<=160:reply+=token
+                        count+=1
+                except (ApiError,OnlineError) as exc:
+                    # 0.8 手机收到 ERROR 就会关闭连接。仅在已收齐图片的模型故障时，
+                    # 用提示文字结束本题并收回 RESULT，下一题仍按原协议进行。
+                    problem=("回答不完整" if count else "本次提问失败")+"，"+str(exc)[:120]+"。蓝牙仍连接，可以再问。"
+                    row.update({"失败环节":"模型推理","异常类型":type(exc).__name__})
+                    row.pop("电脑识图首字毫秒",None)
+                    reply=problem if "replyAudio" in settings else ""
+                    send(conn,Kind.TEXT,req,count,(("\n" if count else "")+"【"+problem+"】").encode("utf-8"))
                     count+=1
                 if not count:
                     stage="模型未返回文字"
@@ -377,12 +391,14 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
                 raise ValueError("手机计时超出范围")
             if (task=="bulk" and (first,done)!=(-1,-1)) or (task=="image" and not ready<=first<=done<=180_000_000):
                 raise ValueError("手机回答计时不一致")
-            row.update({"结果":"通过","手机往返毫秒":milliseconds(ping),"手机收齐确认毫秒":milliseconds(ready),
-                        "手机首字毫秒":milliseconds(first),"手机全文毫秒":milliseconds(done),
+            row.update({"结果":"失败" if problem else "通过","手机往返毫秒":milliseconds(ping),"手机收齐确认毫秒":milliseconds(ready),
+                        "手机首字毫秒":"" if problem else milliseconds(first),"手机全文毫秒":"" if problem else milliseconds(done),
                         "含确认有效速率kbps":round(size*8000/ready,3)})
             complete,row=row,None
             report.record(complete)
-            if task=="image" and hasattr(photo,"kind"):
+            if problem:
+                complete["错误"]=problem
+            elif task=="image" and hasattr(photo,"kind"):
                 complete.update({"帧型":photo.kind,"压缩方式":photo.method})
                 if hasattr(photo,"meta") and "encodingUs" in meta:
                     enc,before=meta.get("encodingUs"),meta.get("beforeSendUs")

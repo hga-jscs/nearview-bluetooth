@@ -99,7 +99,7 @@ def grade(raw,target):
         norm=norm.translate(str.maketrans("零一二三四五六七八九","0123456789")).replace("十","10").replace("两","2")
     return "答对" if norm in accept else "读错"
 
-def summary(rows):
+def summary(rows,output_dir=ROOT):
     output=[]
     for side in SIZES:
         for typ in ["全部",*TYPES]:
@@ -110,11 +110,15 @@ def summary(rows):
             output.append({"长边":side,"类别":typ,"题数":len(rr),**{x:c[x] for x in ("答对","读错","漏答","看不清","运行失败")},
              "正确率":f"{c['答对']/len(rr):.1%}","平均字节":round(sum(int(r["字节"]) for r in rr)/len(rr),1),
              "首字中位毫秒":round(median(good),2) if good else ""})
-    dump(ROOT/"汇总.csv",output)
+    dump(output_dir/"汇总.csv",output)
 def filehash(path):
     with path.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
-def run():
-    path=ROOT/"逐题.csv"
+def run(rerun=False):
+    output_dir=ROOT
+    if rerun:
+        output_dir=ROOT.parent/"本机检查"/time.strftime("视觉复测-%Y%m%d-%H%M%S")
+        print("复测输出",output_dir,flush=True)
+    path=output_dir/"逐题.csv"
     if (ROOT/"题库.csv").exists():
         with (ROOT/"题库.csv").open(encoding="utf-8-sig") as f: cases=list(csv.DictReader(f))
     else: cases=build()
@@ -124,14 +128,18 @@ def run():
                 model=QWEN.name,weights=filehash(QWEN),projection=filehash(VISION),
                 manifest=filehash(ROOT/"题库.csv"),instruction=[instruction(r["问题"]) for r in cases],
                 images=[filehash(ROOT/str(s)/(r["编号"]+".jpg")) for r,s in order])
-    cfg=ROOT/"固定配置.json"
+    cfg=output_dir/"固定配置.json"
+    if rerun:
+        if json.loads((ROOT/"固定配置.json").read_text("utf8"))!=config:
+            raise RuntimeError("题库、模型、提示或图片与冻结配置不一致，无法按原条件复测")
+        output_dir.mkdir(parents=True,exist_ok=False)
     done=[]
     if path.exists():
         if json.loads(cfg.read_text("utf8"))!=config:raise RuntimeError("固定输入或模型已变动，请另存新一批")
         with path.open(encoding="utf-8-sig") as f:done=list(csv.DictReader(f))
     else:cfg.write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding="utf8")
     seen={(r["编号"],int(r["长边"])) for r in done}
-    if len(seen)==150:return summary(done)
+    if len(seen)==150:return summary(done,output_dir)
     v=Vision()
     try:
         from 测试.标签 import card
@@ -154,6 +162,12 @@ def run():
             dump(path,done)
             if len(done)%15==0:print("completed",len(done),flush=True)
     finally:v.close()
-    summary(done)
+    summary(done,output_dir)
     assert len(done)==150 and len({(r["编号"],int(r["长边"])) for r in done})==150
-if __name__=="__main__":run()
+    if rerun and any(r["错误"] for r in done):
+        raise RuntimeError("部分推理失败，请检查复测目录的逐题.csv")
+if __name__=="__main__":
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--rerun",action="store_true",help="按冻结条件重新推理 150 次，结果另存至本机检查")
+    run(parser.parse_args().rerun)

@@ -15,8 +15,32 @@ class Codex:
 class OnlineError(RuntimeError):
     pass
 
+_app_cli=None
+
+def _windows_codex():
+    """桌面快捷方式不继承 Codex 的 PATH，普通用户也无法枚举 WindowsApps。"""
+    global _app_cli
+    try:
+        if _app_cli and _app_cli.is_file():return _app_cli
+        shell=Path(os.environ.get("SystemRoot","C:/Windows"))/"System32/WindowsPowerShell/v1.0/powershell.exe"
+        query=("[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+               "(Get-AppxPackage -Name OpenAI.Codex -ErrorAction Stop).InstallLocation")
+        result=subprocess.run([str(shell),"-NoProfile","-NonInteractive","-Command",query],
+            stdin=subprocess.DEVNULL,capture_output=True,timeout=5,
+            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        if result.returncode==0:
+            for line in result.stdout.decode("utf-8-sig").splitlines():
+                path=Path(line.strip())/"app/resources/codex.exe"
+                if path.is_absolute() and path.is_file():
+                    _app_cli=path
+                    return path
+    except (OSError,UnicodeError,subprocess.TimeoutExpired):
+        pass
+    return None
+
 def executable():
     path=shutil.which("codex.exe" if os.name=="nt" else "codex")
+    if not path and os.name=="nt":path=_windows_codex()
     if not path and os.name=="nt":
         root=Path(os.getenv("ProgramFiles","C:/Program Files"))/"WindowsApps"
         try:path=next(iter(sorted(root.glob("OpenAI.Codex_*/app/resources/codex.exe"),reverse=True)),None)

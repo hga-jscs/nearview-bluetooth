@@ -2,17 +2,30 @@
 
 Android 手机模拟第一视角取景，按时间间隔选出多张关键帧，连同各帧时间戳、文字或语音问题通过经典蓝牙 RFCOMM 发往 Windows 电脑。电脑用本地 Qwen3-VL 离线回答，或经用户确认交给 Codex 或视觉 API 在线回答，再用蓝牙将答案送回手机。
 
-## 0.8.0 手机与工作台
+## 队友从这里开始
 
-[下载 0.8.0 开发包（源码、APK 和第一轮报告）](https://github.com/hga-jscs/nearview-bluetooth/releases/download/v0.8.0/nearview-development.zip) · [仅下载手机端 APK](https://github.com/hga-jscs/nearview-bluetooth/releases/download/v0.8.0/nearview.apk) · [版本说明与校验值](https://github.com/hga-jscs/nearview-bluetooth/releases/tag/v0.8.0)
+**工作台 0.8.1 · 手机 0.8.0**　
+[下载完整开发包](https://github.com/hga-jscs/nearview-bluetooth/releases/download/v0.8.1/nearview-development.zip) · [只下载 APK](https://github.com/hga-jscs/nearview-bluetooth/releases/download/v0.8.1/nearview.apk) · [复现指南](开发说明/复现指南.md) · [首轮实测表](开发说明/第一轮结果/) · [发布说明和校验值](https://github.com/hga-jscs/nearview-bluetooth/releases/tag/v0.8.1)
 
-请同时更新两端。在解压后的项目目录运行 `安装开发环境.cmd` 安装视频解码依赖，再打开 `开始联测.cmd`。手机安装 `手机端/近景助手.apk`。本地模型权重需按下文单独准备。
+1. 在 Windows 10/11 x64 上准备 Python 3.11 x64（含 Tk）或 uv。下载开发包并完整解压，或克隆仓库后单独下载 APK。已装 0.8.0 的手机不用重装。
+2. 想先核对结果，双击 `安装开发环境.cmd`，完成后双击 `复现检查.cmd`。无需手机、模型或密钥。双击 `查看视觉测试.cmd` 可以逐题查看，`开发说明/第一轮实测报告.html` 可离线打开。
+3. 想在本机回答，打开项目目录的 PowerShell，执行 `.\安装开发环境.cmd -Full`，再运行 `.\复现检查.cmd --local`。首次会额外下载约 1.9 GiB。已装轻量环境可以直接补装。
+4. 想联测，手机安装 `手机端/近景助手.apk`，先与 Windows 配对。手机选电脑并点「等待电脑连接」，电脑打开 `开始联测.cmd`，选手机后点「连接手机」。
+
+这次更新修复了视觉 API 输出被截断时蓝牙随之断开的问题。在线服务出错时手机可直接问下一题，失败记录不计入有效回答时间。还改进了 Codex 命令行检测和电脑朗读预加载。在线服务按需使用自己的账号或密钥。
+
+## 手机与工作台功能
+
+[0.8.0 发布记录](https://github.com/hga-jscs/nearview-bluetooth/releases/tag/v0.8.0)
 
 - 在手机「设置 → 视觉问答」选择本地模型、Codex 或 API。拍照与语音使用同一选择。模型按每题单独指定，切换服务后首次在线提问要重新确认。未配置的接口不能发图，不会自动换服务。
 - 「连续取景」可选 2、3、4、5 或 10 帧。默认 640 px、3 帧、500 ms。10 帧在 500 ms 间隔下覆盖 4.5 秒，在 1000 ms 间隔下覆盖 9 秒。切换后重新打开相机，等缓存填满再提问。
 - 「画面处理 → 多帧压缩」关闭时传整图 JPEG。打开后可选背景复用、自适应、H.264 或 H.265。后两种使用 Android MediaCodec 在手机上编码，电脑用 PyAV 解码。可用格式受手机编码器、分辨率和电脑解码能力限制，不支持时置灰。每题独立编码，以采集时间戳表示实际间隔。编码失败不自动切换。原三种压缩及能耗对照的实验条件保留。
 - 「回答与声音 → 朗读方式」提供手机离线和电脑拟人。默认不外放，静音检测不需要打开朗读。手机离线优先用系统中文音色，缺少时用内置普通话音库拼接，不传音频。拼接音色可能有停顿或多音字误读。音库由 `实验/制作手机音库.py` 在构建前从本机中文音色和带声调词表生成，安装后无需下载。电脑拟人优先使用已安装的 MeloTTS，工作台可选语速或系统音色，手机接收蓝牙回传音频。
 - 「实验 → 多帧与能耗对照」在本地模式可用。电脑「数据审计」按回答方式、帧数、编码方式分组，记录实际帧型、各帧字节与采集时间。
+
+<details>
+<summary>历史版本、原始实验和操作界面（0.5 至 0.7.2）</summary>
 
 ## 手机端 0.7.2（历史版本）
 
@@ -54,9 +67,9 @@ Android 手机模拟第一视角取景，按时间间隔选出多张关键帧，
 - 手机「实验」新增三种压缩的 54 帧对照和四档窗口的 20 轮对照。两项都不启动相机、麦克风或推理服务，无需 API 密钥。按住说话时，调度策略和在途窗口仍在「语音传输设置」里调整。
 - 工作台顶部「数据审计」按批次展示图表及逐条记录。选择「重新核对」从现有文件复算，选择「原始文件」打开数据所在目录。「仅汇总」表示仓库示例不附原始事件，「未完成」不计入整套实验。压缩、窗口、调度和配对回放分别统计。只有完成整组后才运行「汇总实验.cmd」导出图表。
 
-## 从这里开始
+</details>
 
-若使用 0.8.0 开发包，直接在解压目录中运行 `安装开发环境.cmd`。开发包内的 `第一轮实测报告.html` 可独立阅读并试听样音。
+## 从源码安装
 
 使用 Windows 10/11 x64，安装 Python 3.11 x64（包含 Tk）或 uv。想继续提交代码，建议直接克隆。仅想看界面和数据，可以下载 ZIP 并解压到可写目录。
 
@@ -72,6 +85,7 @@ cd nearview-bluetooth
 |---|---|---|
 | 逐题看图和比较 A、D 实测回答 | `查看视觉测试.cmd` | 无需手机、密钥或模型 |
 | 开发电脑端界面、执行自动化测试 | `开始联测.cmd` 或下文测试命令 | 没有手机也可以打开工作台 |
+| 复现完整离线环境 | `.\安装开发环境.cmd -Full` | 包含视觉模型、引擎、Vosk、精听和 MeloTTS。手机构建工具另装 |
 | 用 Codex 在线问答 | 手机「设置 → 视觉问答」 | 电脑上已登录的 Codex 命令行 |
 | 用视觉 API 问答 | 先在电脑工作台配置，再从手机选择 API | 兼容 Chat Completions 多图输入的服务和密钥 |
 | 按住说话、语音回放 | 安装时运行 `.\安装开发环境.cmd -Speech` | 安装 Vosk，下载约 42 MiB 中文模型 |
@@ -83,7 +97,7 @@ cd nearview-bluetooth
 
 ### 三种回答方式
 
-工作台每次启动默认本地模型。Codex 使用电脑端已登录的 [Codex 命令行](https://developers.openai.com/codex/noninteractive/)，无需输入第三方 API 密钥。
+工作台默认使用本地模型。若当前 Windows 用户为本项目保存了加密的视觉接口配置，工作台会以 API 模式启动，启动时不会自动发送题图。将 `%LOCALAPPDATA%\离线眼镜实验\视觉接口.dat` 改名后重新启动，即可恢复本地默认模式。Codex 使用电脑端已登录的 [Codex 命令行](https://developers.openai.com/codex/noninteractive/)，无需输入第三方 API 密钥。
 
 要启用 API，请在手机断开时打开工作台「本地模型 · 设置」，选择「视觉 API」，填写服务地址、模型名和密钥。应用后密钥仅保留在本次工作台进程中，也可由启动时的 `NEARVIEW_API_BASE`、`NEARVIEW_API_MODEL`、`NEARVIEW_API_KEY` 环境变量提供。服务需支持多图 Chat Completions，远程地址须使用 HTTPS。更换地址需要重新输入密钥。设置本身不会发送图片。「测速一次」会发送内置合成题图，可能计费。
 
@@ -98,7 +112,7 @@ cd nearview-bluetooth
 
 ### 本地视觉推理
 
-`-Local` 安装本地推理依赖、Vosk 及中文语音模型。另需从 [Qwen 官方 GGUF 仓库](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/tree/main) 下载下列两份权重，并从 [llama.cpp Releases](https://github.com/ggml-org/llama.cpp/releases) 解压 Windows x64 版及随附 DLL。语音模型来自 [Vosk 模型库](https://alphacephei.com/vosk/models)。默认目录如下，可用 `GLASSES_HOME` 改到本机其他位置。
+推荐使用 `-Full` 自动准备离线环境。保留原有 `-Local` 供已备好视觉模型和引擎的电脑使用，它只安装推理依赖、Vosk 及中文识别模型。手动安装时使用 [Qwen 官方固定版本](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/tree/52d6c8ffea26cc873ac5ad116f8631268d7eb503) 的下列两份权重，以及 [llama.cpp b13171](https://github.com/ggml-org/llama.cpp/releases/tag/b13171) 的 Windows Vulkan x64 版和随附 DLL。语音模型来自 [Vosk 模型库](https://alphacephei.com/vosk/models)。默认目录如下，可用 `GLASSES_HOME` 改到本机其他位置。
 
 ```text
 %LOCALAPPDATA%\离线眼镜实验\
@@ -115,7 +129,9 @@ cd nearview-bluetooth
 
 ```powershell
 # 桌面界面、协议、临时 HTTP 服务和 API 异常处理。无需真实密钥。
-.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider 测试
+.\复现检查.cmd
+# 完整安装后重新推理 50 题 × 3 档，另存至本机检查，不改随附结果
+.\.venv\Scripts\python.exe -B -m 实验.视觉测试 --rerun
 # 检查冻结题库、回放输入和自己的完整实验日志
 .\.venv\Scripts\python.exe -B -m 实验.核对结果
 # 安装 JDK 17+ 后，做 Java 与 Python 的四策略回环验证
