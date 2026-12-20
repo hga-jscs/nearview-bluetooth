@@ -4,10 +4,11 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal, QTimer, QPointF, QRectF, QSize
 from PySide6.QtGui import (QPainter,QPainterPath,QPen,QBrush,QFont,QColor,QIcon,QPixmap,QLinearGradient,QRadialGradient)
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QPushButton,QComboBox,
-    QVBoxLayout,QHBoxLayout,QSizePolicy,QGridLayout,QPlainTextEdit,QProgressBar)
+    QVBoxLayout,QHBoxLayout,QSizePolicy,QGridLayout,QPlainTextEdit,QProgressBar,QCheckBox)
 from . import 蓝牙
 from .识图 import Vision
 from .语音 import warm_speech
+from . import 精听
 from .传输 import serve
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -205,6 +206,10 @@ class Desk(QMainWindow):
         self.rescan.setAccessibleName("刷新");self.rescan.setStyleSheet("padding:0;");row.addWidget(self.rescan)
         self.link_button=button(" 连接手机",lambda:self.link(120),"go","bluetooth");row.addWidget(self.link_button)
         row.addStretch(1)
+        self.refine=QCheckBox("语音精听");row.addWidget(self.refine)
+        self.refine.setEnabled(精听.available())
+        self.refine.setToolTip("现场说话先显示实时转写，松手后由 SenseVoice 本地复核。配对回放始终用 Vosk。"
+                               if self.refine.isEnabled() else "安装开发环境.cmd -EnhancedSpeech 可启用此选项")
         self.settings=button("本地模型  ·  设置",self.configure);row.addWidget(self.settings)
         self.warm=button(" 预热模型",self.prepare,"light","chip");row.addWidget(self.warm)
         self.status=label("正在读取设备…",13,MUTED);self.status.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred);panel.addWidget(self.status)
@@ -333,7 +338,7 @@ class Desk(QMainWindow):
         self.note(("视觉 API    ·    "+config.model+"    ·    未发送请求，可用合成题图测速。") if config else "已切回本地推理。")
     def prepare(self):
         if not self.warm.isEnabled():return
-        api=self.api;current=self.vision
+        api=self.api;current=self.vision;refine=self.refine.isChecked()
         self.settings.setEnabled(False);self.warm.setEnabled(False)
         self.warm.setText(" 测速中…" if api else " 预热中…")
         def work():
@@ -354,7 +359,12 @@ class Desk(QMainWindow):
                     try:
                         warm_speech();speech=True
                     except (ImportError,RuntimeError,FileNotFoundError):speech=False
-                    self.push.emit(-1,"warm",(current.model.device,speech))
+                    status="Vosk" if speech else ""
+                    if refine and speech:
+                        try:
+                            精听.warm();status="SenseVoice"
+                        except Exception:status="精听不可用"
+                    self.push.emit(-1,"warm",(current.model.device,status))
             except Exception as e:
                 from .视觉接口 import ApiError
                 self.push.emit(-1,"oops",str(e) if not api or isinstance(e,ApiError) else "请检查服务配置及题图文件")
@@ -368,6 +378,13 @@ class Desk(QMainWindow):
         i=self.box.currentIndex()
         if i<0 or i>=len(self.devices):return
         device=self.devices[i];self.token+=1;ticket=self.token
+        enhanced=self.refine.isChecked();self.refine.setEnabled(False)
+        if enhanced:
+            def preload():
+                try:精听.warm()
+                except Exception:
+                    if not self.closed and ticket==self.token:self.push.emit(ticket,"speech_unavailable",None)
+            threading.Thread(target=preload,daemon=True).start()
         self.box.setEnabled(False);self.rescan.setEnabled(False);self.link_button.setText(" 取消连接")
         badge(self.state,"连接中","wait")
         self.note(f"请在{device.name}上点「等待电脑连接」并保持前台。"+(f"将在 {wait} 秒内自动重试。" if wait else ""))
@@ -387,7 +404,7 @@ class Desk(QMainWindow):
                 with stream as conn:
                     if ticket!=self.token or self.closed:return
                     self.conn=conn
-                    serve(conn,self.folder,self.vision.ask,post,api=self.api)
+                    serve(conn,self.folder,self.vision.ask,post,api=self.api,enhanced=enhanced)
                 post("offline","手机已断开，可以重新连接。")
             except Exception as exc:
                 post("offline","连接未完成或已中断。请先在手机端点「等待电脑连接」，再重试。 "+str(exc)[:105])
@@ -402,6 +419,7 @@ class Desk(QMainWindow):
         self.question.clear();self.answer.clear();self.levels.clear();self.detail.setText("等待提问")
         self.viewer.reset("等待手机连接","连接后，这里会显示本次收到的照片")
         self.metrics(None,None,None)
+        self.refine.setEnabled(精听.available())
         self.box.setEnabled(True);self.rescan.setEnabled(True);self.link_button.setText(" 连接手机")
         self.mode.setText("拍照或语音")
 
@@ -419,10 +437,13 @@ class Desk(QMainWindow):
                 device,speech=data
                 self.warm.setText(" 已预热");self.warm.setToolTip("本机推理设备 "+str(device))
                 if not speech:self.note("本地视觉已预热。未配置 Vosk，仍可拍照和测速。")
+                elif speech=="精听不可用":self.note("精听模型加载失败，语音会使用 Vosk。")
+                else:self.warm.setToolTip(f"本机推理设备 {device}    /    现场语音 {speech}")
             else:
                 self.warm.setEnabled(True)
                 self.warm.setText(" 测速一次" if self.api else " 重新预热")
                 self.note(data if name=="probe" else ("测速未完成  " if self.api else "预热失败  ")+data[:140])
+        elif name=="speech_unavailable":self.note("无法加载精听模型，将使用本机 Vosk 初稿。")
         elif name=="offline":self.stop(data)
         elif name=="device":
             self.lines.clear();self.draw_rows();self.last_mode=None;self.running=""
@@ -499,6 +520,9 @@ class Desk(QMainWindow):
             self.lines.append((str(data["请求" if both else "请求编号"]),title,strategy,
                                self.size(total),self.ms(r),self.ms(f),state))
             self.draw_rows();self.running=""
+            if mode=="voice" and data.get("语音识别"):
+                cost=data.get("精听毫秒","")
+                self.mode.setText(f'语音提问   /   {data["语音识别"]}'+(f'   ·   {self.ms(cost)}' if cost!="" else ""))
             if mode in ("photo","voice"):self.erase.start(120000)
             if mode=="transport" and self.steps==limit:self.viewer.reset("调度对照结束","详细记录已保存到电脑")
             if mode=="window" and self.steps==limit:

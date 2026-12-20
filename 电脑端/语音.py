@@ -1,5 +1,5 @@
 """仅在收语音时初始化本机识别器。音频不落盘。"""
-import json, threading, queue
+import json, threading, queue, time
 from .模型 import MODEL
 
 _lock=threading.Lock()
@@ -20,7 +20,11 @@ def warm_speech():
         return _model
 
 class Speech:
-    def __init__(self,on_text):
+    def __init__(self,on_text,*,enhanced=False):
+        self.enhanced=enhanced
+        self.engine='Vosk'
+        self.refine_ms=''
+        self.cancelled=threading.Event()
         self.q=queue.Queue(maxsize=1010)
         self.error=None
         self.text=""
@@ -31,10 +35,13 @@ class Speech:
         try:
             from vosk import KaldiRecognizer
             recog=KaldiRecognizer(warm_speech(),16000)
+            audio=bytearray() if self.enhanced else None
             n=0
             while True:
                 packet=self.q.get()
                 if packet is None:break
+                if self.cancelled.is_set():return
+                if audio is not None:audio.extend(packet)
                 n+=1
                 if recog.AcceptWaveform(packet):
                     self.text+=json.loads(recog.Result()).get("text","")
@@ -42,6 +49,20 @@ class Speech:
                     partial=(self.text+json.loads(recog.PartialResult()).get("partial","")).replace(" ","")
                     if partial:self.on_text(partial)
             self.text=(self.text+json.loads(recog.FinalResult()).get("text","")).replace(" ","")
+            # 安静或误触时沿用原来的空语音拒答，避免二次识别产生虚构提问。
+            if audio and self.text and not self.cancelled.is_set():
+                from .精听 import transcribe
+                started=time.perf_counter()
+                self.engine="Vosk（精听回退）"
+                try:
+                    revised=transcribe(audio)
+                    if revised and any(c.isalnum() for c in revised):
+                        self.text=revised
+                        self.engine="SenseVoice"
+                except Exception:
+                    pass  # 精听模型不可用时仍用本地初稿，界面与记录均标明回退。
+                finally:
+                    self.refine_ms=round(1000*(time.perf_counter()-started),3)
         except Exception as e:self.error=e
     def finish(self):
         self.thread.join(25)

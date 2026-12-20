@@ -17,7 +17,7 @@ def save_csv(path,row):
 def safe_cell(s):
     return "'"+s if s.startswith(("=","+","-","@")) else s
 
-def exchange(conn,report,req,meta,ask,event,start,info):
+def exchange(conn,report,req,meta,ask,event,start,info,*,enhanced=False):
     mode,policy,sample=map(meta.get,("mode","policy","sample"))
     if mode not in ("transport","voice","paired","window") or policy not in ("A","B","C","D"):raise ValueError("未知传输方案")
     if not isinstance(sample,str) or not re.fullmatch("[a-z0-9_]{1,48}",sample):raise ValueError("样本编号非法")
@@ -38,7 +38,7 @@ def exchange(conn,report,req,meta,ask,event,start,info):
          "图片字节":0,"音频字节":0,"松手前已写图字节":"","图片在途峰值":"","说话毫秒":"","图像就绪毫秒":"",
          "松手至确认毫秒":"","松手至首字毫秒":"","松手至全文毫秒":"","语音队列P95毫秒":"","语音间隔P95毫秒":"",
          "语音最大间隔毫秒":"","电脑收齐毫秒":"","识别定稿毫秒":"","模型首字毫秒":"","结果":"中断","错误":"",
-         "图像摘要":"","音频摘要":"","回放识别":"","回放回答":""}
+         "图像摘要":"","音频摘要":"","回放识别":"","回放回答":"","语音识别":"","精听毫秒":""}
     pc=[];mobile=[];trace=[];arrivals=[]
     def record(name,seq=0,size=0,stamp=None,**extra):
         pc.append(dict(base,event=name,seq=seq,bytes=size,us=clock_us() if stamp is None else stamp,**extra))
@@ -47,7 +47,9 @@ def exchange(conn,report,req,meta,ask,event,start,info):
         if not stopped.is_set():event(name,payload)
     record("BEGIN",stamp=start)
     post("mixed_start",base|{"mode":mode})
-    speech=None if pure else Speech(lambda text:post("partial",text))
+    def partial(text):post("partial",text)
+    # 冻结配对回放的转写器。精听只作用于现场语音。
+    speech=None if pure else (Speech(partial,enhanced=True) if enhanced and mode=="voice" else Speech(partial))
     image=bytearray()
     n=chunk=count=0
     audio_end=img_end=canceled=False
@@ -184,7 +186,12 @@ def exchange(conn,report,req,meta,ask,event,start,info):
         row["错误"]=str(e)[:140];raise
     finally:
         stopped.set()
-        if speech and not audio_end:speech.q.put_nowait(None)
+        if speech:
+            if (canceled or not audio_end) and hasattr(speech,"cancelled"):speech.cancelled.set()
+            if not audio_end:speech.q.put_nowait(None)
+            if transcript:
+                row["语音识别"]=getattr(speech,"engine","Vosk")
+                row["精听毫秒"]=getattr(speech,"refine_ms","")
         for side,events in (("手机",mobile),("电脑",pc)):
             with (folder/f"{run}-{side}.jsonl").open("a",encoding="utf8") as f:
                 for value in sorted(events,key=lambda x:x["us"]):f.write(json.dumps(value,ensure_ascii=False,separators=(",",":"))+"\n")

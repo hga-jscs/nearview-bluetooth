@@ -4,6 +4,14 @@
 
 [开发包（源码和 APK）](https://github.com/hga-jscs/nearview-bluetooth/releases/latest/download/nearview-development.zip) · [下载源码 ZIP](https://github.com/hga-jscs/nearview-bluetooth/archive/refs/heads/main.zip) · [安卓调试包](https://github.com/hga-jscs/nearview-bluetooth/releases/latest/download/nearview.apk) · [版本与校验值](https://github.com/hga-jscs/nearview-bluetooth/releases/latest)
 
+## 电脑端 0.5.1
+
+[语音对照、现场验收与复现](开发说明/语音对照/README.md) · [50 题逐题结果](开发说明/语音对照/语音逐题.csv)
+
+- 手机继续使用 0.5。打开「现场验收.cmd」，连接手机后能连续拍摄三张大号数字卡，断开重连再拍第四张。可全程使用默认文字问题。验收只用本地模型，不改变网络设置。
+- 「开始联测」默认用 Vosk。安装可选模型后，在连接前勾选「语音精听」，即可由 SenseVoice 在本机复核现场语音。配对回放仍使用 Vosk。50 题合成提问的本机问答从 20 题答对提高到 26 题，额外转写耗时中位数约 380 毫秒。
+- 「数据审计」可查看现场记录、语音对照及各题结果。随附的合成样例无需手机、模型或密钥即可复核。
+
 ## 0.5 版新增的实验
 
 [压缩方法、真机结果与适用范围](开发说明/压缩实验.md)  ·  [三种传输对照图](开发说明/压缩对照.png)  ·  [四档窗口对照图](开发说明/窗口对照.png)
@@ -31,6 +39,8 @@ cd nearview-bluetooth
 | 拍照后用 API 问答 | 工作台的「本地模型 · 设置」 | 支持图片的 API 密钥和已配对手机 |
 | 按住说话、语音回放 | 安装时运行 `.\安装开发环境.cmd -Speech` | 安装 Vosk，下载约 42 MiB 中文模型 |
 | 完全离线的本地推理 | `.\安装开发环境.cmd -Local` | 另备本地视觉权重与 llama.cpp |
+| 精听和语音对照 | `.\安装开发环境.cmd -Local -EnhancedSpeech` | 另下约 158 MiB 的精听模型，本地视觉权重另备 |
+| 四张实拍和重连 | `现场验收.cmd` | 先配好本地视觉推理，拍照不需开启麦克风 |
 | 真机测速、压缩、窗口与 80 轮调度对照 | 手机「实验」页 | 只需要电脑端和蓝牙，无需模型 |
 | 核对自己的完整批次并生成图表 | `汇总实验.cmd` | 先等手机显示整组结束 |
 

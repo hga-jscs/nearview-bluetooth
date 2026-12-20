@@ -15,12 +15,16 @@ from 实验.核对结果 import read,process
 ROOT=Path(__file__).resolve().parents[1]
 TITLES=("压缩","窗口","调度","配对")
 METRICS={
+    "现场":("回答首字 · 中位数","首字中位毫秒",1,"ms"),
+    "语音":("本机问答 · 答对数","答对",1,"题"),
     "压缩":("图像传输总量","图像总字节",1024,"KiB"),
     "窗口":("松手至收齐确认 · 中位数","确认中位毫秒",1,"ms"),
     "调度":("松手至收齐确认 · 各条件中位数","确认中位毫秒",1,"ms"),
     "配对":("松手至回答首字 · 中位数","首字中位毫秒",1,"ms")
 }
 NOTES={
+    "现场":"语音从松手开始，拍照从手机发送开始。两种时间分别统计。验收不保存现场问答内容。",
+    "语音":"本机文件对照，50 张题图共用 9 条不同的合成提问。精听耗时只计二次转写。",
     "压缩":"每种方式各 18 帧，含首次整图和场景切换。小目标误差为变化区域的平均绝对像素误差，越小越好。",
     "窗口":"同一份 120 KiB 图片和 1 秒音频，采用 D 策略，每档 5 轮。时间单位为毫秒。",
     "调度":"40 / 120 KiB 图片与 1 / 3 秒音频，每格重复 5 次。A 顺序，B 先入先出，C 语音优先，D 语音优先并限窗。",
@@ -50,6 +54,18 @@ def collect_batches(root):
     assets={r["文件"]:r for r in read(ROOT/"实验/回放清单.csv")}
     for folder in (root/"联测记录",root/"接口记录",root/"本机检查"):
         if not folder.exists():continue
+        for path in folder.glob("现场验收-*/现场逐轮.csv"):
+            from .现场记录 import check_logs,summarize,verify as verify_field
+            key=path.parent.name.removeprefix("现场验收-")
+            rows=[]
+            try:
+                rows=read(path)
+                complete=verify_field(rows)
+                check_logs(path.parent,rows)
+                batches.append(Batch(key,"现场",path,summarize(rows),rows,"四轮完成" if complete else "未完成",
+                    "已与原表核对批次、字节和手机计时。判分只保留结果，无法回看现场照片或回答。"))
+            except (ValueError,KeyError,IndexError,TypeError,OSError) as exc:
+                batches.append(Batch(key,"现场",path,[],rows,"需检查",str(exc)))
         for path in sorted(folder.rglob("*-压缩逐帧.csv")):
             name=path.name.removesuffix("-压缩逐帧.csv")
             rows=[]
@@ -104,6 +120,18 @@ def collect_batches(root):
                         batches.append(Batch(key,kind,path,summary,read(detail) if detail.exists() else [],
                             "仅汇总","未附两端事件日志，以下表格仅供查阅。"))
                 except (ValueError,OSError):continue
+    from 实验.语音对照 import verify as verify_speech
+    folders=list((root/"本机检查").glob("语音对照-*/语音汇总.csv"))
+    sample=root/"开发说明/语音对照/语音汇总.csv"
+    if not folders and sample.exists():folders.append(sample)
+    for path in folders:
+        key="随附样例" if path==sample else path.parent.name.removeprefix("语音对照-")
+        try:
+            table,rows=verify_speech(path.parent,labels,assets)
+            batches.append(Batch(key,"语音",path,table,rows,"逐题复核",
+                "未走蓝牙。已按录音摘要去重，复算转写差异和两组回答判分。"))
+        except (ValueError,KeyError,IndexError,TypeError,OSError,ArithmeticError) as exc:
+            batches.append(Batch(key,"语音",path,[],[],"需检查",str(exc)))
     return sorted(batches,key=lambda b:(b.path.is_relative_to(root/"联测记录"),b.name,bool(b.summary)),reverse=True)
 
 
@@ -201,7 +229,7 @@ class Audit(QDialog):
             self.caption.setText("暂无实验批次");self.note.setText("请先在手机端的实验页完成一组对照。")
             badge(self.state,"等待数据","idle");self.footer.clear()
         else:
-            badge(self.state,batch.state,"bad" if batch.state=="需检查" else "ok" if "复核" in batch.state else "idle")
+            badge(self.state,batch.state,"bad" if batch.state=="需检查" else "ok" if "复核" in batch.state or batch.state=="四轮完成" else "idle")
             self.note.setText(NOTES.get(batch.kind,"") if batch.summary else batch.note)
             self.footer.setText(batch.note if batch.summary else batch.path.name)
             self.caption.setText(batch.kind+"记录")
@@ -219,12 +247,12 @@ class Audit(QDialog):
                     values=[]
                     badge(self.state,"需检查","bad")
                     self.note.setText("指标格式异常，请检查原始表格。")
-                high=max([v for v in values if v is not None]+[.001])
+                high=50 if batch.kind=="语音" else max([v for v in values if v is not None]+[.001])
                 for widgets,r,value in zip(self.bars,data,values):
                     tag,bar,num=widgets
                     tag.setText(str(r.get("方法") or r.get("策略") or (str(r.get("窗口KiB"))+" KiB")))
                     bar.setValue(round(1000*(value or 0)/high))
-                    num.setText(f"{value:,.2f} {unit}" if value is not None else "—")
+                    num.setText((f"{value:.0f} / 50 题" if unit=="题" else f"{value:,.2f} {unit}") if value is not None else "—")
                     for widget in widgets:widget.show()
         self.tabs.button(0).setEnabled(bool(batch and batch.summary))
         self.tabs.button(1).setEnabled(bool(batch and batch.details))
@@ -237,6 +265,10 @@ class Audit(QDialog):
         self.grid.clear();self.grid.setRowCount(len(rows))
         self.count.setText(f"{len(rows)} 条    ·    横向滚动查看更多")
         fields=[k for k in rows[0] if k not in ("链路","批次","机型")] if rows else []
+        if batch and batch.kind=="语音":
+            priority=("方法","答对","读错","看不清","不同录音","逐字一致","字错率百分比","精听中位毫秒",
+                      "编号","类别","参考答案","Vosk回答","SenseVoice回答","Vosk判定","SenseVoice判定","问题","Vosk","SenseVoice")
+            fields=[k for k in priority if k in fields]+[k for k in fields if k not in priority]
         self.grid.setColumnCount(len(fields));self.grid.setHorizontalHeaderLabels(fields)
         for i,row in enumerate(rows):
             for j,key in enumerate(fields):

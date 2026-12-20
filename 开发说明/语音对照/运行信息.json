@@ -1,0 +1,11 @@
+{
+  "视觉设备": "Vulkan1",
+  "语音模型": "12ca1a2ae7ecf3e0019ef2822307ee0b5cadc9196569e379b4c4026f8205276d",
+  "字表": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+  "视觉模型": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae",
+  "投影": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82",
+  "题库": "7532a8037eb53c0e2fbe81a2e2ad9dd9f9a8af8d819b5933e3d64d035a511bca",
+  "Python外部拦截": 0,
+  "Python回环连接": 152,
+  "范围": "本机文件，禁用 API，Python 网络限回环，llama.cpp 离线模式，未断开电脑网络"
+}

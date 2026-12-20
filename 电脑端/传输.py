@@ -148,7 +148,7 @@ class Recorder:
                               middle("含确认有效速率kbps"),middle("手机往返毫秒")))
 
 
-def serve(conn,folder,ask=None,notify=None,*,api=None):
+def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False):
     """单连接顺序处理。仅记录设备版本和测量值，提问与图片不写入日志。"""
     report=Recorder(folder)
     event=notify or (lambda name, data: None)
@@ -198,7 +198,7 @@ def serve(conn,folder,ask=None,notify=None,*,api=None):
                 if api is not None and meta.get("mode")=="paired" and not api.allow_batch:
                     raise ValueError("API 批量回放未启用，请先检查电脑模型设置")
                 from .混合传输 import exchange
-                exchange(conn,report,req,meta,ask,event,start,info)
+                exchange(conn,report,req,meta,ask,event,start,info,enhanced=enhanced)
                 continue
             task,size,rep=validate_begin(meta)
             row={"时间":time.strftime("%Y-%m-%d %H:%M:%S"),"连接批次":report.batch,"请求编号":req,
