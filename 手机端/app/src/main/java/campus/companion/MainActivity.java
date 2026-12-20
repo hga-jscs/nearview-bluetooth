@@ -22,7 +22,7 @@ public final class MainActivity extends MobileLayout {
     private final List<BluetoothDevice> paired=new ArrayList<>();
     private CameraBuffer camera;
     private TextToSpeech tts;
-    private boolean preview,active,busy;
+    private boolean preview,active,busy,compressionReady;
     private volatile boolean remoteApi,allowApiBatch;
     private volatile boolean ttsReady;
     private volatile Session session;
@@ -51,6 +51,8 @@ public final class MainActivity extends MobileLayout {
         bench.setOnClickListener(v->submit("test"));
         capture.setOnClickListener(v->toggleCamera());
         ask.setOnClickListener(v->submit("photo"));
+        compression.setOnClickListener(v->submit("compression"));
+        windows.setOnClickListener(v->submit("window"));
         transport.setOnClickListener(v->submit("transport"));
         pairedRun.setOnClickListener(v->{
             if(!remoteApi){submit("paired");return;}
@@ -127,6 +129,9 @@ public final class MainActivity extends MobileLayout {
         enable(bench,ready);enable(transport,ready);enable(pairedRun,ready&&(!remoteApi||allowApiBatch));
         answerType.setText(!active?"模型回答":remoteApi?"视觉 API 回答":"本地回答");
         route.setText(active&&remoteApi?"电脑将图片和问题发给 API，录音留在电脑端":"手机通过蓝牙连接电脑  ·  离开前台将断开");
+        enable(compression,ready&&compressionReady);
+        enable(windows,ready&&compressionReady);
+        codec.setEnabled(ready&&compressionReady&&!remoteApi);
         enable(ask,ready&&preview);
         enable(hold,active&&preview&&(!busy||task.equals("voice")));
         if(!busy){
@@ -185,6 +190,7 @@ public final class MainActivity extends MobileLayout {
         preview=true;view.setVisibility(View.VISIBLE);camera.start();refresh();
     }
     private void stopCamera(){
+        if(session!=null)session.reference=null;
         preview=false;camera.stop();sent.setVisibility(View.GONE);view.setVisibility(View.GONE);refresh();
     }
     private void close(String message){
@@ -192,7 +198,8 @@ public final class MainActivity extends MobileLayout {
         stop=true;if(current!=null)current.cancel();current=null;focus.reset();
         if(busy&&mode==2)labInfo.setText("已断开，实验停止。");
         if(busy&&mode!=2)info.setText("传输已停止，请重新连接。");
-        if(prev!=null)prev.shutdown();
+        if(prev!=null){prev.reference=null;prev.shutdown();}
+        compressionReady=false;codec.setSelection(0);
         active=busy=false;remoteApi=allowApiBatch=false;progress.setProgress(0);labInfo.setText("连接电脑后选择实验。");
         if(tts!=null)tts.stop();
         status.setText(message);refresh();
@@ -210,6 +217,9 @@ public final class MainActivity extends MobileLayout {
         final Bitmap image;
         final Mixed.Feed feed;
         final int window;
+        int method,number;
+        FrameEncoder.Reference reference;
+        volatile FrameEncoder.Packet encoded;
         Job(String k,Bitmap b,String p,Mixed.Feed f,int strategy,int index){
             kind=k;image=b;prompt=p;feed=f;
             policy="ABCD".substring(strategy,strategy+1);window=2048<<index;
@@ -243,6 +253,17 @@ public final class MainActivity extends MobileLayout {
         if(!b.compress(Bitmap.CompressFormat.JPEG,70,data))throw new IOException("JPEG 压缩失败");
         return data.toByteArray();
     }
+    private static byte[] jpeg(int[] pixels,int w,int h)throws IOException{
+        Bitmap bitmap=Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888);
+        try{return encode(bitmap);}finally{bitmap.recycle();}
+    }
+    private static byte[] prepare(Job job)throws IOException{
+        if(job.method==0)return encode(job.image);
+        int[] pixels=new int[480*640];
+        job.image.getPixels(pixels,0,480,0,0,480,640);
+        job.encoded=FrameEncoder.encode(pixels,job.method,job.number,job.reference,MainActivity::jpeg);
+        return job.encoded.bytes;
+    }
     private void submit(String kind){
         Session s=session;
         if(!active||busy||s==null)return;
@@ -262,9 +283,13 @@ public final class MainActivity extends MobileLayout {
         current=f;
         Job job=new Job(kind,image,prompt,f,policy.getSelectedItemPosition(),window.getSelectedItemPosition());
         if(photo||voice){
+            job.method=compressionReady&&!remoteApi?codec.getSelectedItemPosition():0;
+            job.number=++s.sequence;
+            if(s.reference!=null&&s.reference.fresh())job.reference=s.reference;
+            s.reference=null;
             answer.setText("…");sent.setVisibility(View.GONE);info.setText("正在发送画面…");
         }else{
-            progress.setMax(kind.equals("test")?20:kind.equals("paired")?100:80);
+            progress.setMax(kind.equals("compression")?CompressionTrial.COUNT:kind.equals("test")||kind.equals("window")?20:kind.equals("paired")?100:80);
             progress.setProgress(0);labInfo.setText("正在准备测试素材…");
         }
         if(voice){
@@ -279,16 +304,17 @@ public final class MainActivity extends MobileLayout {
             })).start();
             new Thread(()->{
                 try{
-                    byte[] jpeg=encode(image);f.image(jpeg);
-                    s.post(()->{if(current==f&&!f.cancelled)showThumb(jpeg);});
+                    byte[] jpeg=prepare(job);f.image(jpeg);
+                    s.post(()->{if(current==f&&!f.cancelled)showThumb(job);});
                 }catch(Exception ex){f.fail("画面压缩失败");}
             },"EncodePreview").start();
             main.postDelayed(()->{if(f==current){releaseVoice(false);focus.reset();}},15000);
         }
         refresh();s.jobs.offer(job);
     }
-    private void showThumb(byte[] bytes){
-        sent.setImageBitmap(BitmapFactory.decodeByteArray(bytes,0,bytes.length));sent.setVisibility(View.VISIBLE);
+    private void showThumb(Job job){
+        sent.setImageBitmap(job.image);sent.setVisibility(View.VISIBLE);
+        sent.setContentDescription("本次取景原图，重建效果见电脑端");
     }
     private void speakAnswer(){
         if(speak.isChecked()&&ttsReady&&tts!=null){
@@ -300,6 +326,17 @@ public final class MainActivity extends MobileLayout {
     }
     private final class Session extends Thread {
         final BluetoothDevice allowed;
+        int sequence;
+        FrameEncoder.Reference reference;
+        private String confirm(Job job){
+            if(job.encoded==null)return "";
+            reference=job.encoded.reference;
+            final int id=reference.id;
+            if(job.encoded.type==FrameEncoder.KEY)main.postDelayed(()->{
+                if(reference!=null&&reference.id==id)reference=null;
+            },30000);
+            return FrameEncoder.TYPES[job.encoded.type]+"   ";
+        }
         final LinkedBlockingQueue<Job> jobs=new LinkedBlockingQueue<>();
         volatile BluetoothServerSocket server;
         volatile BluetoothSocket peer;
@@ -326,11 +363,12 @@ public final class MainActivity extends MobileLayout {
                 Link link=new Link(peer.getInputStream(),peer.getOutputStream());
                 arm(18000);
                 String routeInfo=link.hello(new JSONObject().put("model",Build.MODEL).put("android",Build.VERSION.RELEASE)
-                        .put("sdk",Build.VERSION.SDK_INT).put("tts",ttsReady).toString());
+                        .put("sdk",Build.VERSION.SDK_INT).put("frameCodec",1).put("tts",ttsReady).toString());
                 JSONObject policy=routeInfo.isEmpty()?new JSONObject():new JSONObject(routeInfo);
                 final boolean api=policy.optBoolean("api",false),batch=policy.optBoolean("batch",false);
                 long ping=link.ping();main.removeCallbacks(timeout);
                 post(()->{
+                    compressionReady=policy.optInt("frameCodec",0)==1;
                     remoteApi=api;allowApiBatch=batch;active=true;
                     status.setText(api?"视觉 API 已启用，电脑会上传图片和问题。":
                             String.format(Locale.CHINA,"本地推理   ·   蓝牙往返 %.1f ms",ping/1000.0));
@@ -343,6 +381,7 @@ public final class MainActivity extends MobileLayout {
                     if(job.kind.equals("test"))runTest(link);
                     else if(job.kind.equals("photo"))runPhoto(link,job);
                     else if(job.kind.equals("voice"))runVoice(link,job);
+                    else if(job.kind.equals("compression"))runCompression(link);
                     else runPlan(link,job.kind);
                     main.removeCallbacks(timeout);
                     post(()->{busy=false;current=null;focus.reset();refresh();});
@@ -367,11 +406,11 @@ public final class MainActivity extends MobileLayout {
         }
         private void runPhoto(Link link,Job job)throws IOException{
             arm(180000);
-            byte[] bytes=encode(job.image);
-            post(()->{showThumb(bytes);info.setText("正在等待模型回答…");});
+            byte[] bytes=prepare(job);
+            post(()->{showThumb(job);info.setText("正在等待模型回答…");});
             Link.Times t=link.transfer(bytes,0,job.prompt,text->post(()->answer.setText(text)));
             String msg=String.format(Locale.CHINA,"%.1f KiB    收齐 %.0f ms    首字 %.0f ms",bytes.length/1024.0,t.ready/1000.0,t.first/1000.0);
-            post(()->{info.setText(msg);speakAnswer();});
+            post(()->{info.setText(confirm(job)+msg);speakAnswer();});
         }
         private void runVoice(Link link,Job job)throws Exception{
             arm(185000);Mixed.Feed f=job.feed;
@@ -383,12 +422,25 @@ public final class MainActivity extends MobileLayout {
                 if(!t.failure.isEmpty()){
                     answer.setText(t.failure);info.setText("可以再按住说话。");return;
                 }
-                info.setText(String.format(Locale.CHINA,"%s    语音 %.1f 秒    松手至首字 %.0f ms",job.policy,t.frames/50.0,t.first/1000.0));
+                info.setText(confirm(job)+String.format(Locale.CHINA,"%s    语音 %.1f 秒    松手至首字 %.0f ms",job.policy,t.frames/50.0,t.first/1000.0));
                 speakAnswer();
             });
         }
+        private void runCompression(Link link)throws IOException{
+            int count=CompressionTrial.run(link,MainActivity::jpeg,(pos,message)->{
+                arm(45000);
+                post(()->{
+                    progress.setProgress(pos);
+                    labInfo.setText((pos+1)+" / "+CompressionTrial.COUNT+"    "+message);
+                });
+            },()->stop||session!=this);
+            post(()->{
+                progress.setProgress(count);
+                labInfo.setText(count==CompressionTrial.COUNT?"压缩实验完成，在电脑端打开「数据审计」。":"已停止，本组数据不进入汇总。");
+            });
+        }
         private void runPlan(Link link,String kind)throws Exception{
-            List<Mixed.Asset> rows=Mixed.plan(getAssets().open(kind+".txt"));
+            List<Mixed.Asset> rows=kind.equals("window")?Mixed.windowPlan():Mixed.plan(getAssets().open(kind+".txt"));
             int pos=0,failed=0;
             for(Mixed.Asset a:rows){
                 if(stop||session!=this)break;
@@ -400,7 +452,7 @@ public final class MainActivity extends MobileLayout {
                 Mixed.Feed f=new Mixed.Feed();current=f;
                 if(stop||session!=this)break;
                 Mixed.play(f,jpg,pcm);
-                Mixed.Times t=new Mixed(link,f,null).run(kind,a.policy,a.photo+"_"+a.speech,a.rep,a.size,a.seconds,4096);
+                Mixed.Times t=new Mixed(link,f,null).run(kind,a.policy,a.photo+"_"+a.speech,a.rep,a.size,a.seconds,kind.equals("window")?a.window:4096);
                 if(f.cancelled)break;
                 if(!t.failure.isEmpty()){
                     failed++;

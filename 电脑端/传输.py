@@ -109,6 +109,13 @@ class Recorder:
         self.folder=Path(folder)
         self.batch=time.strftime("%Y%m%d-%H%M%S")+f"-{time.time_ns()%1000000:06d}"
         self.rows=[]
+        self.images=None
+
+    def restore(self,data):
+        if self.images is None:
+            if data.startswith(b"NVF1"):raise ValueError("当前连接未启用差分画面")
+            return data
+        return self.images.for_question(data)[0]
 
     def device(self,info):
         self.folder.mkdir(parents=True,exist_ok=True)
@@ -151,11 +158,20 @@ def serve(conn,folder,ask=None,notify=None,*,api=None):
         kind,req,seq,data=receive(conn)
         if (kind,req,seq)!=(Kind.HELLO,0,0):
             raise ValueError("缺少手机握手")
-        info=device_info(metadata(data))
-        greeting=b""
+        hello=metadata(data)
+        info=device_info(hello)
+        settings={}
+        trial=None
+        if type(hello.get("frameCodec")) is int and hello["frameCodec"]==1:
+            from .画面重建 import Decoder
+            from .压缩实验 import CompressionTrial
+            settings["frameCodec"]=1
+            if api is None:report.images=Decoder()
+            trial=CompressionTrial(report.folder,report.batch,"本机回环" if info["model"]=="Java 回环" else "蓝牙")
         if api is not None:
             info.update({"推理方式":"API","视觉模型":api.model})
-            greeting=json.dumps({"api":True,"batch":api.allow_batch}).encode("utf8")
+            settings.update({"api":True,"batch":api.allow_batch})
+        greeting=json.dumps(settings).encode("utf8") if settings else b""
         report.device(info)
         if api is not None:
             (report.folder/(report.batch+"-推理.json")).write_text(json.dumps(
@@ -164,6 +180,7 @@ def serve(conn,folder,ask=None,notify=None,*,api=None):
         event("device",info)
         while True:
             kind,req,seq,data=receive(conn)
+            if report.images is not None:report.images.expire()
             if kind==Kind.PING and not (req or seq or data):
                 send(conn,Kind.PONG)
                 continue
@@ -172,7 +189,12 @@ def serve(conn,folder,ask=None,notify=None,*,api=None):
                 raise ValueError("请求头或序号无效")
             previous=req
             meta=metadata(data)
+            if meta.get("kind")=="compression":
+                if trial is None:raise ValueError("未协商压缩协议")
+                trial.receive_frame(conn,req,meta,len(data),notify)
+                continue
             if meta.get("kind")=="mixed":
+                if meta.get("mode")=="window" and trial is None:raise ValueError("未协商窗口实验")
                 if api is not None and meta.get("mode")=="paired" and not api.allow_batch:
                     raise ValueError("API 批量回放未启用，请先检查电脑模型设置")
                 from .混合传输 import exchange
@@ -199,10 +221,11 @@ def serve(conn,folder,ask=None,notify=None,*,api=None):
             if task=="image":
                 if ask is None:
                     raise ValueError("当前未启用识图")
-                event("photo",(bytes(buf),meta["question"]))
+                photo=report.restore(bytes(buf))
+                event("photo",(photo,meta["question"]))
                 started=clock_us()
                 count=0
-                for token in ask(bytes(buf),meta["question"]):
+                for token in ask(photo,meta["question"]):
                     if not token or (not count and not token.strip()):
                         continue
                     if not count:
@@ -226,6 +249,8 @@ def serve(conn,folder,ask=None,notify=None,*,api=None):
                         "含确认有效速率kbps":round(size*8000/ready,3)})
             complete,row=row,None
             report.record(complete)
+            if task=="image" and hasattr(photo,"kind"):
+                complete.update({"帧型":photo.kind,"压缩方式":photo.method})
             send(conn,Kind.DONE,req)
             event("result",complete)
     except Exception as error:
@@ -241,4 +266,6 @@ def serve(conn,folder,ask=None,notify=None,*,api=None):
                 pass
         if not isinstance(error,EOFError):
             raise
+    finally:
+        if report.images is not None:report.images.clear()
     return report

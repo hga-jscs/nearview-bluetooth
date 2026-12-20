@@ -19,18 +19,20 @@ def safe_cell(s):
 
 def exchange(conn,report,req,meta,ask,event,start,info):
     mode,policy,sample=map(meta.get,("mode","policy","sample"))
-    if mode not in ("transport","voice","paired") or policy not in ("A","B","C","D"):raise ValueError("未知传输方案")
+    if mode not in ("transport","voice","paired","window") or policy not in ("A","B","C","D"):raise ValueError("未知传输方案")
     if not isinstance(sample,str) or not re.fullmatch("[a-z0-9_]{1,48}",sample):raise ValueError("样本编号非法")
     if meta.get("window") not in (2048,4096,8192,16384) or meta.get("format")!="pcm16le-16000-mono":raise ValueError("窗口或音频格式错误")
     if not all(type(meta.get(k))==int and 0<=meta[k]<=10000 for k in ("size","seconds","rep")):raise ValueError("实验参数错误")
-    pure=mode=="transport"
+    pure=mode in ("transport","window")
+    if mode=="window" and (sample!="size120_voice1" or policy!="D" or meta["size"]!=120 or meta["seconds"]!=1):
+        raise ValueError("窗口实验条件错误")
     if pure and (meta["size"] not in (40,120) or meta["seconds"] not in (1,3) or not 1<=meta["rep"]<=5):
         raise ValueError("回放条件错误")
     run=report.batch
     folder=report.folder
     base={"batch":run,"request_id":req,"policy":policy,"sample":sample}
     source="本机回环" if info["model"]=="Java 回环" else "蓝牙"
-    if info.get("推理方式")=="API":source="蓝牙与视觉API"
+    if not pure and info.get("推理方式")=="API":source="蓝牙与视觉API"
     row={"批次":run,"请求":req,"链路":source,"机型":info["model"],"模式":mode,"策略":policy,"样本":sample,
          "重复":meta["rep"],"设定KiB":meta["size"],"设定秒":meta["seconds"],"窗口字节":meta["window"] if policy=="D" else "",
          "图片字节":0,"音频字节":0,"松手前已写图字节":"","图片在途峰值":"","说话毫秒":"","图像就绪毫秒":"",
@@ -51,7 +53,7 @@ def exchange(conn,report,req,meta,ask,event,start,info):
     audio_end=img_end=canceled=False
     checksum=hashlib.sha256()
     size=None;expected="";problem="";answer="";transcript=""
-    result={}
+    result={};restored=None
     def packet():
         k,r,i,b=receive(conn)
         if r!=req:raise ValueError("请求编号不一致")
@@ -97,17 +99,18 @@ def exchange(conn,report,req,meta,ask,event,start,info):
             if mode!="voice":
                 row.update({"图像摘要":expected,"音频摘要":checksum.hexdigest()})
             if not pure:
+                restored=report.restore(bytes(image)) if mode=="voice" else bytes(image)
                 outputs=queue.Queue()
                 def infer():
                     try:
-                        decode(bytes(image))
+                        decode(restored)
                         outputs.put(("decoded",clock_us()))
                         text=speech.finish()
                         outputs.put(("question",(text,clock_us())))
                         if stopped.is_set():return
                         if ask is None:raise RuntimeError("没有启用视觉模型")
                         outputs.put(("model",clock_us()))
-                        for value in ask(bytes(image),text):
+                        for value in ask(restored,text):
                             if stopped.is_set():return
                             outputs.put(("text",value))
                         outputs.put(("done",None))
@@ -127,7 +130,7 @@ def exchange(conn,report,req,meta,ask,event,start,info):
                         transcript,when=val
                         row["识别定稿毫秒"]=ms(when-start)
                         record("ASR_FINAL",stamp=when)
-                        post("photo",(bytes(image),transcript))
+                        post("photo",(restored,transcript))
                     elif name=="model":
                         model_start=val;record("MODEL_START",stamp=val)
                     elif name=="text" and val and (count or val.strip()):
@@ -186,5 +189,9 @@ def exchange(conn,report,req,meta,ask,event,start,info):
             with (folder/f"{run}-{side}.jsonl").open("a",encoding="utf8") as f:
                 for value in sorted(events,key=lambda x:x["us"]):f.write(json.dumps(value,ensure_ascii=False,separators=(",",":"))+"\n")
         save_csv(folder/f"{run}-混合.csv",row)
+        if mode=="voice" and (canceled or problem) and report.images is not None:
+            report.images.clear()
+        if mode=="voice" and not canceled and not problem and hasattr(restored,"kind"):
+            row.update({"帧型":restored.kind,"压缩方式":restored.method})
         event("mixed",row)
     send(conn,K.DONE,req)

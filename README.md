@@ -4,6 +4,14 @@
 
 [开发包（源码和 APK）](https://github.com/hga-jscs/nearview-bluetooth/releases/latest/download/nearview-development.zip) · [下载源码 ZIP](https://github.com/hga-jscs/nearview-bluetooth/archive/refs/heads/main.zip) · [安卓调试包](https://github.com/hga-jscs/nearview-bluetooth/releases/latest/download/nearview.apk) · [版本与校验值](https://github.com/hga-jscs/nearview-bluetooth/releases/latest)
 
+## 0.5 版新增的实验
+
+[压缩方法、真机结果与适用范围](开发说明/压缩实验.md)  ·  [三种传输对照图](开发说明/压缩对照.png)  ·  [四档窗口对照图](开发说明/窗口对照.png)
+
+- 手机「拍照提问」和「语音提问」下方新增「画面传输」。默认整图 JPEG。固定视角连续提问时可选「自适应」。首帧发整图，后续按内容复用背景、发送变化块或重新发整图。差分传输只在本地推理且两端都支持 0.5 时启用。取景缩略图为手机原图，电脑显示实际重建结果。
+- 手机「实验」新增三种压缩的 54 帧对照和四档窗口的 20 轮对照。两项都不启动相机、麦克风或推理服务，无需 API 密钥。按住说话时，调度策略和在途窗口仍在「语音传输设置」里调整。
+- 工作台顶部「数据审计」按批次展示图表及逐条记录。选择「重新核对」从现有文件复算，选择「原始文件」打开数据所在目录。「仅汇总」表示仓库示例不附原始事件，「未完成」不计入整套实验。压缩、窗口、调度和配对回放分别统计。只有完成整组后才运行「汇总实验.cmd」导出图表。
+
 ## 从这里开始
 
 使用 Windows 10/11 x64，安装 Python 3.11 x64（包含 Tk）或 uv。想继续提交代码，建议直接克隆。仅想看界面和数据，可以下载 ZIP 并解压到可写目录。
@@ -23,7 +31,7 @@ cd nearview-bluetooth
 | 拍照后用 API 问答 | 工作台的「本地模型 · 设置」 | 支持图片的 API 密钥和已配对手机 |
 | 按住说话、语音回放 | 安装时运行 `.\安装开发环境.cmd -Speech` | 安装 Vosk，下载约 42 MiB 中文模型 |
 | 完全离线的本地推理 | `.\安装开发环境.cmd -Local` | 另备本地视觉权重与 llama.cpp |
-| 真机测速和 80 轮对照 | 手机「实验」页 | 只需要电脑端和蓝牙，无需模型 |
+| 真机测速、压缩、窗口与 80 轮调度对照 | 手机「实验」页 | 只需要电脑端和蓝牙，无需模型 |
 | 核对自己的完整批次并生成图表 | `汇总实验.cmd` | 先等手机显示整组结束 |
 
 ### 视觉 API
@@ -37,7 +45,7 @@ cd nearview-bluetooth
 
 ### 手机和电脑连接
 
-1. 在安卓手机安装开发包 `手机端` 文件夹或 Releases 页的调试包。使用 API 时建议先升级至 0.4，旧版手机界面无法显示云端发送提示。手机最低 API 21，需支持经典蓝牙。先在系统里配对手机和电脑。手机不需要互联网或 USB 调试。
+1. 在安卓手机安装开发包 `手机端` 文件夹或 Releases 页的调试包。使用 API 时建议先升级至 0.5，旧版手机界面无法显示云端发送提示。手机最低 API 21，需支持经典蓝牙。先在系统里配对手机和电脑。手机不需要互联网或 USB 调试。
 2. 手机打开「近景助手」，选择自己的电脑，点击「等待电脑连接」。电脑打开工作台，选对应手机，点击「连接手机」。保持手机应用在前台。
 3. 选择「拍照提问」并打开相机。可在电脑打开「数字卡」作为测试目标。语音提问时按住录音，松开发送，上滑取消。手机进入后台会主动断开。
 4. 自己编译的调试包和 Releases 包可能签名不同。请使用独立测试设备或一致的签名，不要向仓库提交签名文件。
@@ -66,6 +74,9 @@ cd nearview-bluetooth
 .\.venv\Scripts\python.exe -B -m 实验.核对结果
 # 安装 JDK 17+ 后，做 Java 与 Python 的四策略回环验证
 .\.venv\Scripts\python.exe -B -m 实验.回环验证 transport 80 --cancel
+# 用相同 Java 差分逻辑做 54 帧回环，再验证四档窗口和取消
+.\.venv\Scripts\python.exe -B -m 实验.压缩回环
+.\.venv\Scripts\python.exe -B -m 实验.回环验证 window 20 --cancel
 # 手机端开发还需 Android SDK Platform 35 和 Build Tools 35.0.0
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\手机端\构建安装包.ps1 -AndroidHome "$env:LOCALAPPDATA\Android\Sdk"
 ```
@@ -76,6 +87,7 @@ Java 互操作测试需要 javac，没有 JDK 时该项会跳过。构建脚本�
 |---|---|
 | 桌面交互、模式切换、接口协议 | [工作台](电脑端/工作台.py)、[模型设置](电脑端/模型设置.py)、[视觉接口](电脑端/视觉接口.py)、[识图](电脑端/识图.py) |
 | 手机取景、录音和实验入口 | [手机源码](手机端/app/src/main/java/campus/companion/) 中的 MainActivity、MobileLayout、CameraBuffer 和 Recorder |
+| 画面压缩、重建和批次审计 | [手机编码](手机端/app/src/main/java/campus/companion/FrameEncoder.java)、[电脑重建](电脑端/画面重建.py)、[数据审计](电脑端/数据审计.py) |
 | 发送调度和累计确认 | [Mixed.java](手机端/app/src/main/java/campus/companion/Mixed.java)、[混合传输](电脑端/混合传输.py) |
 | 视觉测试和复算 | [实验脚本](实验/)、[题库](视觉测试/题库.csv)、[逐题记录](视觉测试/逐题.csv) |
 

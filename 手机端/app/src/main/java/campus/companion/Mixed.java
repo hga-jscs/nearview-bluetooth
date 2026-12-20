@@ -45,12 +45,21 @@ final class Mixed {
     }
     static final class Asset {
         final String policy,photo,speech;
-        final int rep,size,seconds;
+        final int rep,size,seconds,window;
         Asset(String line){
             String[] p=line.trim().split(" ");
             policy=p[0];photo=p[1];speech=p[2];rep=Integer.parseInt(p[3]);
             size=Integer.parseInt(p[4]);seconds=Integer.parseInt(p[5]);
+            window=p.length>6?Integer.parseInt(p[6]):4096;
         }
+    }
+    static List<Asset> windowPlan(){
+        ArrayList<Asset> rows=new ArrayList<>();
+        for(int rep=1;rep<=5;rep++)for(int k=0;k<4;k++){
+            int window=2048<<((k+rep-1)%4);
+            rows.add(new Asset("D size120 voice1 "+rep+" 120 1 "+window));
+        }
+        return rows;
     }
     static byte[] load(InputStream in)throws IOException{
         try(InputStream source=in; ByteArrayOutputStream b=new ByteArrayOutputStream()){

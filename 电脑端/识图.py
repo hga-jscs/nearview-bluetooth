@@ -2,11 +2,12 @@
 import io
 import threading
 from PIL import Image
+from .画面重建 import Rebuilt
 
 
 def decode(jpeg):
     # 手机纵向预览长边为 640。本机测试卡同样为 480 × 640。
-    with Image.open(io.BytesIO(jpeg),formats=["JPEG"]) as image:
+    with Image.open(io.BytesIO(jpeg),formats=["JPEG","PNG"] if isinstance(jpeg,Rebuilt) else ["JPEG"]) as image:
         w,h=image.size
         if min(w,h)<8 or max(w,h)>1920:
             raise ValueError("图片尺寸不在联测范围内")

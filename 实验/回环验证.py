@@ -39,12 +39,12 @@ def trial(mode,count,extra=False):
                 rows=list(csv.DictReader(f))
             assert len(rows)==count+int(extra)
             if extra:assert rows[-1]["结果"]=="取消"
-            if mode=="transport":assert all(r["结果"]=="通过" for r in rows[:count])
+            if mode in ("transport","window"):assert all(r["结果"]=="通过" for r in rows[:count])
             print("logged:",folder)
     finally:v.close()
 if __name__=="__main__":
     p=argparse.ArgumentParser()
-    p.add_argument("mode",choices=["transport","paired"])
+    p.add_argument("mode",choices=["transport","paired","window"])
     p.add_argument("count",type=int)
     p.add_argument("--cancel",action="store_true")
     args=p.parse_args()

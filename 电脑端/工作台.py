@@ -116,7 +116,9 @@ class Viewer(QWidget):
         self.frame=QPixmap();self.message=message;self.hint=hint;self.tag="单帧预览";self.update()
     def photo(self,data):
         self.frame.loadFromData(data)
-        self.tag=f"{self.frame.width()} × {self.frame.height()}    /    {len(data)/1024:.1f} KiB"
+        total=getattr(data,"sent_size",len(data))
+        self.tag=f"{self.frame.width()} × {self.frame.height()}    /    {total/1024:.1f} KiB"
+        if hasattr(data,"kind"):self.tag+="    /    "+data.kind
         self.update()
     def paintEvent(self,e):
         p=QPainter(self);p.setRenderHint(QPainter.Antialiasing)
@@ -190,6 +192,7 @@ class Desk(QMainWindow):
         self.state=label("");badge(self.state,"未连接","idle");head.addWidget(self.state);head.addSpacing(5)
         head.addWidget(button(" 视觉测试",self.review,"light","wave"))
         head.addWidget(button(" 数字卡",self.cards,"","card"))
+        head.addWidget(button("数据审计",self.audit,"light"))
         head.addWidget(button(" 联测记录",self.records,"","folder"))
         dock,panel=card((17,13,17,12),7);self.outer.addWidget(dock)
         row=stack(spacing=8);panel.addLayout(row)
@@ -270,6 +273,12 @@ class Desk(QMainWindow):
     def note(self,message):
         self.status.setToolTip(message)
         self.status.setText(self.status.fontMetrics().elidedText(message,Qt.ElideRight,max(710,self.status.width()-2)))
+    def audit(self):
+        from .数据审计 import Audit
+        if not hasattr(self,"audit_view"):self.audit_view=Audit(self,self.main_folder.parent)
+        self.audit_view.refresh()
+        self.audit_view.showNormal();self.audit_view.raise_();self.audit_view.activateWindow()
+
     def records(self):
         self.folder.mkdir(parents=True,exist_ok=True);os.startfile(str(self.folder))
     def review(self):
@@ -421,11 +430,32 @@ class Desk(QMainWindow):
             self.link_button.setText(" 断开手机");badge(self.state,"蓝牙已连接","ok")
             self.viewer.reset("等待画面","在手机端打开相机，拍照提问或按住说话")
             self.note(("API · "+self.api.model+"    /    " if self.api else "")+f'{data["model"]}    ·    Android {data["android"]}    ·    '+("支持离线朗读" if data.get("tts") else "文字回答")+"    ·    可在手机端「实验」选择回放。")
+        elif name=="compression":
+            self.erase.stop()
+            row,image=data
+            i=row["序号"]
+            self.running="";self.last_mode="compression"
+            self.mode.setText("压缩对照    /    "+row["方法"])
+            self.viewer.photo(image)
+            self.viewer.tag=f'重建画面   /   {row["帧型"]}   /   {row["图像字节"]:,} B'
+            self.question.setPlainText(f'第 {row["重复"]} 组   ·   {row["场景"]}    /    合成画面')
+            self.answer.setPlainText(f'{row["帧型"]}    ·    {row["峰值信噪比"]} dB')
+            self.detail.setText("压缩实验，不调用模型")
+            self.levels.clear()
+            self.metrics(row["传输至确认毫秒"],row["编码至确认毫秒"],row["图像字节"])
+            self.numbers[0][0].setText("传输至确认")
+            self.numbers[1][0].setText("编码至确认")
+            self.bar.setRange(0,54);self.bar.setValue(i)
+            self.activity.setText(f"压缩对照   {i} / 54")
+            self.lines.append((str(row["请求"]),row["场景"],row["方法"],self.size(row["上行字节"]),
+                               self.ms(row["传输至确认毫秒"]),"—","通过"))
+            self.draw_rows()
+            if i==54:self.note("54 帧已完成。点击「数据审计」查看体积、耗时和小目标误差。")
         elif name=="mixed_start":
             self.erase.stop()
             self.running=data["mode"];self.answer.clear();self.question.clear();self.levels.clear()
-            self.mode.setText({"paired":"配对回放","transport":"调度对照","voice":"语音提问"}[self.running]+"   /   "+data["policy"])
-            pure=self.running=="transport"
+            self.mode.setText({"paired":"配对回放","transport":"调度对照","window":"窗口对照","voice":"语音提问"}[self.running]+"   /   "+data["policy"])
+            pure=self.running in ("transport","window")
             self.viewer.reset("传输检测中" if pure else "正在接收","仅校验输入，不调用模型" if pure else "接收语音和对应画面")
             if pure:
                 self.question.setPlainText("内置图像与标准录音")
@@ -437,13 +467,13 @@ class Desk(QMainWindow):
             self.erase.stop()
             if not self.running:self.mode.setText("拍照提问")
             jpeg,question=data;self.viewer.photo(jpeg);self.question.setPlainText(question)
-            self.answer.clear();self.detail.setText("正在推理");self.metrics(None,None,len(jpeg))
+            self.answer.clear();self.detail.setText("正在推理");self.metrics(None,None,getattr(jpeg,"sent_size",len(jpeg)))
         elif name=="text":
             self.answer.insertPlainText(data);self.answer.ensureCursorVisible();self.detail.setText("生成中")
         elif name in ("result","mixed"):
             both=name=="mixed"
             mode=data["模式"] if both else ("bulk" if data["类别"]=="数据" else "photo")
-            title,limit={"transport":("调度对照",80),"paired":("配对回放",100),"voice":("语音提问",1),
+            title,limit={"transport":("调度对照",80),"window":("窗口对照",20),"paired":("配对回放",100),"voice":("语音提问",1),
                          "bulk":("蓝牙测速",20),"photo":("拍照提问",1)}[mode]
             if mode!=self.last_mode or self.steps>=limit:self.steps=0
             self.last_mode=mode;self.steps+=1
@@ -461,11 +491,19 @@ class Desk(QMainWindow):
             if state!="通过":
                 self.answer.setPlainText(data.get("错误") or state);self.levels.clear()
             protocol={"A":"A  顺序","B":"B  先入先出","C":"C  语音优先","D":"D  限窗"}
-            self.lines.append((str(data["请求" if both else "请求编号"]),title,protocol.get(data.get("策略"),"—"),
+            strategy=protocol.get(data.get("策略"),"—")
+            if mode=="window":strategy=f'D  {int(data["窗口字节"])//1024} KiB'
+            if "帧型" in data:
+                strategy=(data["策略"]+" · " if both else "")+data["帧型"]
+                self.detail.setText(data["压缩方式"]+" · "+data["帧型"])
+            self.lines.append((str(data["请求" if both else "请求编号"]),title,strategy,
                                self.size(total),self.ms(r),self.ms(f),state))
             self.draw_rows();self.running=""
             if mode in ("photo","voice"):self.erase.start(120000)
             if mode=="transport" and self.steps==limit:self.viewer.reset("调度对照结束","详细记录已保存到电脑")
+            if mode=="window" and self.steps==limit:
+                self.viewer.reset("窗口对照结束","点击「数据审计」查看各档窗口数据")
+                self.note("20 轮完成，可在「数据审计」中复算四种窗口的真机结果。")
             if state=="取消":self.last_mode=None
     @staticmethod
     def ms(t):

@@ -110,7 +110,11 @@ def transport(summary):
         ncols=4,bbox_to_anchor=(.975,.965),loc="upper right",frameon=False,handlelength=1.35,columnspacing=1.15)
     finish(fig,summary.with_name(summary.name.replace("调度汇总.csv","语音首包.png")),"相邻音频包的间隔不含第一个包到来前的等待。电脑端从收到 BEGIN 开始，包含第一帧标称 20 ms 的采集时间及链路影响。")
 if __name__=="__main__":
+    from .压缩图表 import compression,window,natural
     run();visual()
     for d in (ROOT/"本机检查",ROOT/"联测记录",ROOT/"接口记录"):
         for p in d.rglob("*配对汇总.csv"):matched(p)
         for p in d.rglob("*调度汇总.csv"):transport(p)
+        for p in d.rglob("*压缩汇总.csv"):compression(p)
+        for p in d.rglob("*窗口汇总.csv"):window(p)
+        for p in d.rglob("公开序列汇总.csv"):natural(p)

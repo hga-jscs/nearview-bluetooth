@@ -89,7 +89,12 @@ def verify_one(r,send,recv,assets):
     check(stamps["READY"]-stamps["RELEASE"]==round(float(r["松手至确认毫秒"])*1000),"确认时差不符")
     if r["松手至首字毫秒"]:
         check(stamps["FIRST_TEXT"]-stamps["RELEASE"]==round(float(r["松手至首字毫秒"])*1000),"首字时差不符")
-    if p=="D":check(int(r["图片在途峰值"])<=int(r["窗口字节"])==4096,"窗口超限")
+    if r["松手至全文毫秒"]:
+        check(stamps["DONE"]-stamps["RELEASE"]==round(float(r["松手至全文毫秒"])*1000),"全文时差不符")
+    if p=="D":
+        window=int(r["窗口字节"])
+        check(window in (2048,4096,8192,16384) and (r["模式"]=="window" or window==4096)
+              and 0<=int(r["图片在途峰值"])<=window,"窗口超限")
     if p=="A":check(int(r["松手前已写图字节"])==0,"顺序策略提前传图")
     pcm=[i for i in send if i["event"]=="PCM"]
     incoming=[i for i in recv if i["event"]=="AUDIO"]
@@ -155,7 +160,21 @@ def paired(rows,labels):
         "逐题 D-A 首字中位差",speed(details,"D减A松手至首字毫秒"))
     return details,summary
 
-def process(path,labels,assets):
+def window_summary(rows):
+    out=[]
+    for window in (2048,4096,8192,16384):
+        group=[r for r in rows if int(r["窗口字节"])==window]
+        good=[r for r in group if r["结果"]=="通过"]
+        check(len(group)==5,"各档窗口应有五次重复")
+        out.append({"链路":group[0]["链路"],"窗口KiB":window//1024,"总数":len(group),"通过":len(good),
+                    "确认中位毫秒":speed(good,"松手至确认毫秒"),
+                    "电脑首包等待中位毫秒":speed(good,"电脑首包等待毫秒"),
+                    "接收间隔P95中位毫秒":speed(good,"接收间隔P95毫秒"),
+                    "在途峰值字节":max((int(r["图片在途峰值"]) for r in good),default="")})
+    return out
+
+
+def process(path,labels,assets,write=dump):
     rows=read(path)
     if not rows:return 0
     batch=path.stem.removesuffix("-混合")
@@ -163,16 +182,23 @@ def process(path,labels,assets):
     paths=lambda name:path.parent/(batch+"-"+name)
     mobile=trace_index(paths("手机.jsonl"));desktop=trace_index(paths("电脑.jsonl"))
     full=0
-    for mode in ("transport","paired"):
-        plan=[s.split() for s in (ASSETS/(mode+".txt")).read_text("ascii").splitlines() if s.strip()]
+    for mode in ("transport","paired","window"):
+        plan=([("D","size120","voice1",str(rep),"120","1") for rep in range(1,6) for _ in range(4)]
+              if mode=="window" else [s.split() for s in (ASSETS/(mode+".txt")).read_text("ascii").splitlines() if s.strip()])
         trials=[r for r in rows if r["模式"]==mode]
         if not trials:continue
-        target=80 if mode=="transport" else 100
+        target={"transport":80,"paired":100,"window":20}[mode]
         check(len(plan)==target,"计划长度错误")
         sets=[];part=[]
         for r in trials:
             if r["结果"] in ("取消","中断"):
                 part=[];continue
+            if mode=="window":
+                if r["重复"]=="1" and r["窗口字节"]=="2048" and part:
+                    print(batch,"窗口实验重新开始，保留之前未完成的逐轮记录")
+                    part=[]
+                expected=2048<<((len(part)%4+len(part)//4)%4)
+                check(int(r["窗口字节"])==expected,"窗口顺序错误")
             method,pic,speech,rep,size,seconds=plan[len(part)]
             check((r["策略"],r["样本"],r["重复"],r["设定KiB"],r["设定秒"])==(method,pic+"_"+speech,rep,size,seconds),"与冻结计划不一致 "+r["请求"])
             rid=r["请求"];verify_one(r,mobile[rid],desktop[rid],assets)
@@ -184,15 +210,27 @@ def process(path,labels,assets):
             prefix=f"第{idx+1}组-" if len(sets)>1 else ""
             print(batch,s[0]["链路"],mode,len(s),Counter(x["结果"] for x in s))
             if mode=="transport":
-                dump(paths(prefix+"调度汇总.csv"),transport(s))
-                dump(paths(prefix+"调度逐轮.csv"),s)
+                write(paths(prefix+"调度汇总.csv"),transport(s))
+                write(paths(prefix+"调度逐轮.csv"),s)
+            elif mode=="window":
+                write(paths(prefix+"窗口汇总.csv"),window_summary(s))
+                write(paths(prefix+"窗口逐轮.csv"),s)
             else:
                 details,summary=paired(s,labels)
-                dump(paths(prefix+"配对逐题.csv"),details);dump(paths(prefix+"配对汇总.csv"),summary)
+                write(paths(prefix+"配对逐题.csv"),details);write(paths(prefix+"配对汇总.csv"),summary)
     return full
 def run():
     labels=validate_visual();assets=validate_assets()
     for folder in [ROOT/"本机检查",ROOT/"联测记录",ROOT/"接口记录"]:
         total=sum(process(p,labels,assets) for p in sorted(folder.rglob("*-混合.csv")))
+        for path in sorted(folder.rglob("*-压缩逐帧.csv")):
+            from 电脑端.压缩实验 import COUNT,verify
+            values=read(path)
+            if len(values)<COUNT:
+                print(path.name,"未完成，不汇总")
+                continue
+            result=verify(values)
+            dump(path.with_name(path.name.replace("压缩逐帧","压缩汇总")),result)
+            total+=1
         print(folder.name,"完成整套实验",total)
 if __name__=="__main__":run()

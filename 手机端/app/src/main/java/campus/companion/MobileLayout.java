@@ -11,7 +11,8 @@ import android.widget.*;
 abstract class MobileLayout extends Activity {
     static final int INK=0xff142442,MUTED=0xff536783,BLUE=0xff304fe0,SOFT=0xffe9eeff,
             MINT=0xff00755f,WHITE=Color.WHITE,BG=0xfff2f5fb;
-    Spinner peers,policy,window;
+    Spinner peers,policy,window,codec;
+    Button compression,windows;
     Button wait,bench,capture,ask,hold,transport,pairedRun,cancel,settings;
     TextView status,info,answer,voiceState,pill,labInfo,answerType,route;
     CheckBox speak;
@@ -124,6 +125,10 @@ abstract class MobileLayout extends Activity {
         speak=new CheckBox(this);speak.setText("朗读回答");speak.setTextColor(INK);speak.setEnabled(false);
         add(card,speak,-2,38,0,2);
         voiceState=label(card,"正在检测离线中文音色",12,MUTED,false,0,0);
+        LinearLayout visual=group(scene,0,4,6);
+        label(visual,"画面传输",13,MUTED,true,0,0);
+        codec=choices(visual,FrameEncoder.METHODS,6,0);
+        codec.setContentDescription("现场画面压缩方式，仅在支持的本地连接中启用");
         settings=button(scene,"语音传输设置   ﹀",false,43,0,8);
         voiceConfig=group(scene,0,3,5);voiceConfig.setVisibility(View.GONE);
         policy=choices(voiceConfig,new String[]{"A  顺序","B  先入先出","C  语音优先","D  限窗"},0,3);
@@ -140,6 +145,9 @@ abstract class MobileLayout extends Activity {
         bench=button(lab,"蓝牙测速   ·   20 轮",false,47,0,14);
         transport=button(lab,"四种调度对照   ·   80 轮",true,52,0,8);
         pairedRun=button(lab,"50 题配对回放   ·   100 轮",false,47,0,8);
+        compression=button(lab,"三种压缩对照   ·   54 帧",false,47,0,8);
+        windows=button(lab,"四档窗口对照   ·   20 轮",false,47,0,8);
+        label(lab,"压缩与窗口实验需电脑端 0.5 以上，不调用模型。",12,MUTED,false,0,8);
         labInfo=label(lab,"先连接电脑，回放前请预热模型。",14,INK,true,0,18);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         progress.setProgressTintList(ColorStateList.valueOf(BLUE));add(lab,progress,-1,10,0,9);
