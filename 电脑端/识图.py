@@ -3,7 +3,8 @@ import io
 import threading
 from PIL import Image
 from .画面重建 import Rebuilt
-from .在线问答 import Codex, CodexVision
+from .在线问答 import Codex, CodexVision, OnlineError, executable
+from .视觉接口 import ApiConfig, ApiModel
 
 
 def decode(jpeg):
@@ -18,7 +19,7 @@ def decode(jpeg):
 
 class Vision:
     def __init__(self,cpu=False,api=None):
-        if api is not None and not isinstance(api,Codex):raise ValueError("仅支持本地模型和 Codex")
+        if api is not None and not isinstance(api,(Codex,ApiConfig)):raise ValueError("不支持的问答方式")
         self.api=api
         self.cpu=cpu
         self.model=None
@@ -31,6 +32,7 @@ class Vision:
                 raise RuntimeError("已退出")
             if self.model is None:
                 if isinstance(self.api,Codex):self.model=CodexVision()
+                elif isinstance(self.api,ApiConfig):self.model=ApiModel(self.api)
                 else:
                     from .模型 import LocalModel
                     self.model=LocalModel(self.cpu).__enter__()
@@ -42,7 +44,7 @@ class Vision:
             self.warmup()
             if self.closed:
                 raise RuntimeError("已退出")
-            if isinstance(self.api,Codex):
+            if isinstance(self.api,(Codex,ApiConfig)):
                 yield from self.model.ask(images,question,getattr(jpeg,"times",()))
             else:
                 import numpy as np
@@ -60,3 +62,39 @@ class Vision:
                 if self.api is not None:self.model.close()
                 else:self.model.__exit__(None,None,None)
                 self.model=None
+
+class AnswerChoices:
+    """手机只选择数字编号。地址、模型名和密钥均由电脑提供。"""
+    names=("本地模型","Codex","API")
+    def __init__(self,default,api_config=None):
+        self.default=default
+        self.configs={0:None}
+        try:
+            executable()
+            self.configs[1]=Codex()
+        except OnlineError:
+            pass
+        if isinstance(api_config,ApiConfig):
+            self.configs[2]=api_config
+        self.initial=1 if isinstance(default.api,Codex) else 2 if isinstance(default.api,ApiConfig) else 0
+        self.configs[self.initial]=default.api
+        self.models={self.initial:default}
+
+    def offer(self):
+        from urllib.parse import urlsplit
+        offer={"routes":sum(1<<i for i in self.configs),"defaultRoute":self.initial}
+        if 2 in self.configs:
+            cfg=self.configs[2]
+            offer["apiName"]=urlsplit(cfg.base).hostname+" / "+cfg.model
+        return offer
+
+    def select(self,meta,live):
+        i=meta.get("route")
+        if type(i) is not int or i not in self.configs:raise ValueError("所选问答方式不可用，请检查电脑设置")
+        if i and (not live or meta.get("confirm") is not True):raise ValueError("仅允许已确认的在线现场问答")
+        if i not in self.models:self.models[i]=Vision(self.default.cpu,self.configs[i])
+        return self.names[i],self.models[i].ask
+
+    def close(self):
+        for v in self.models.values():
+            if v is not self.default:v.close()

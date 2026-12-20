@@ -142,17 +142,29 @@ class ApiModel:
     def close(self):
         self.http.close()
 
-    def ask(self,image,question):
+    def ask(self,image,question,times=()):
         if not question.strip():raise ApiError("问题不能为空")
-        # 仅传递像素。移除 EXIF、定位等附加信息，不上传麦克风录音或手机标识。
-        image.thumbnail((960,960),Image.Resampling.LANCZOS)
-        data=io.BytesIO()
-        image.save(data,"JPEG",quality=90)
-        url="data:image/jpeg;base64,"+base64.b64encode(data.getvalue()).decode("ascii")
+        images=[image] if isinstance(image,Image.Image) else list(image)
+        if not 1<=len(images)<=10 or (times and len(times)!=len(images)):
+            raise ApiError("图片或采集时刻数量不符")
+        # 只发送重新编码的像素和相对于末帧的时间，不发设备标识和麦克风录音。
+        parts=[]
+        for item in images:
+            rgb=item.convert("RGB")
+            rgb.thumbnail((960,960),Image.Resampling.LANCZOS)
+            rgb.info.clear()
+            data=io.BytesIO()
+            rgb.save(data,"JPEG",quality=90)
+            url="data:image/jpeg;base64,"+base64.b64encode(data.getvalue()).decode("ascii")
+            parts.append({"type":"image_url","image_url":{"url":url}})
+        prefix=""
+        if len(images)>1:
+            prefix="画面按采集先后排列，最后一张为当前画面。"
+            if times:prefix+=f"各帧相对末帧的毫秒数为{[round((t-times[-1])/1000) for t in times]}。"
+        parts.append({"type":"text","text":prefix+question})
         payload={"model":self.config.model,"stream":True,"max_tokens":96,"temperature":0,
             "messages":[{"role":"system","content":instruction(question)},
-                        {"role":"user","content":[{"type":"image_url","image_url":{"url":url}},
-                                                   {"type":"text","text":question}]}]}
+                        {"role":"user","content":parts}]}
         if self.config.is_bailian and self.config.model.startswith(("qwen3.5-","qwen3.6-","qwen3-vl-plus")):
             payload["enable_thinking"]=False
         headers={"Accept":"text/event-stream, application/json"}

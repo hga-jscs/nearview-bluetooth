@@ -3,7 +3,7 @@ import json
 from statistics import median
 from .能耗 import calculate,pairs
 from .时钟同步 import fit,center,interpolate,calibrated
-from .多帧传输 import GROUP, ITEM
+from .多帧传输 import GROUP, ITEM, COUNTS, ALL_METHODS
 from .画面重建 import METHODS
 from 实验.核对结果 import read
 
@@ -45,9 +45,9 @@ def images(rows,sync=None):
     groups={};details=[]
     for r in rows:
         stamps=r["采集微秒"]
-        if not (2<=len(stamps)==len(r["各帧字节"])==len(r["帧型"])==r["帧数"]<=4
+        if not (len(stamps)==len(r["各帧字节"])==len(r["帧型"])==r["帧数"] and r["帧数"] in COUNTS
                 and r["总字节"]==sum(r["各帧字节"])+GROUP.size+len(stamps)*ITEM.size
-                and r["压缩"] in METHODS and all(a<b for a,b in zip(stamps,stamps[1:]))):
+                and r["压缩"] in ALL_METHODS and all(a<b for a,b in zip(stamps,stamps[1:]))):
             raise ValueError("帧数、时间顺序或字节总量不符")
         if "对时轮次" in r:
             if sync is not None:
@@ -56,7 +56,7 @@ def images(rows,sync=None):
                 compare({"电脑减手机微秒":ref["电脑减手机微秒"],"对时半宽微秒":ref["半宽微秒"]},r)
             compare({"校正采集微秒":[s+r["电脑减手机微秒"] for s in stamps]},r)
         gaps=[round((b-a)/1000,2) for a,b in zip(stamps,stamps[1:])]
-        d={"请求":r["请求"],"标记":r["标记"],"模式":r["模式"],"压缩":r["压缩"],"长边":r["长边"],
+        d={"回答方式":r.get("回答方式","未记录"),"请求":r["请求"],"标记":r["标记"],"模式":r["模式"],"压缩":r["压缩"],"长边":r["长边"],
            "帧数":r["帧数"],"间隔毫秒":str(gaps),"处理":r["处理"],"总字节":r["总字节"],
            "收齐毫秒":r["收齐毫秒"],"首字毫秒":r["首字毫秒"],"全文毫秒":r["全文毫秒"],
            "编码毫秒":r.get("编码毫秒",""),"含准备首字毫秒":r.get("含准备首字毫秒",""),"帧型":" / ".join(r["帧型"]),"各帧字节":str(r["各帧字节"]),"采集微秒":str(stamps),
@@ -66,17 +66,18 @@ def images(rows,sync=None):
         details.append(d)
         if r["标记"]=="预热":continue
         key=tuple(r[k] for k in ("标记","模式","长边","帧数","计划间隔毫秒","处理"))
+        key+=(r.get("回答方式","未记录"),)
         if r["标记"]=="对照":key+=tuple(stamps)
         groups.setdefault(key,{}).setdefault(r["压缩"],[]).append(r)
     table=[]
     for key,g in groups.items():
         complete=set(g)==set(METHODS) and len({len(v) for v in g.values()})==1
         ref=sum(r["总字节"] for r in g[METHODS[0]]) if key[0]=="对照" and complete else 0
-        for method in METHODS:
+        for method in ALL_METHODS:
             if method not in g:continue
             block=g[method]
             table.append({"方法":method,"标记":key[0],"模式":key[1],"长边":key[2],"帧数":key[3],
-                          "间隔毫秒":key[4],"处理":key[5],"次数":len(block),
+                          "间隔毫秒":key[4],"处理":key[5],"回答方式":key[6],"次数":len(block),
                           "平均字节":round(sum(r["总字节"] for r in block)/len(block),2),
                           "节省%":round(100*(1-sum(r["总字节"] for r in block)/ref),2) if ref else "",
                           **{k+"中位毫秒":mid(r[k+"毫秒"] for r in block) for k in ("收齐","首字","全文")},
@@ -136,7 +137,11 @@ def collect(root,make):
                         state="未完成"
                     elif kind=="能耗" and any("取景瓦" not in r for r in summary):state="读数不足"
                     elif kind=="对时" and not summary[0]["有效轮数"]:state="无有效对时"
-                    yield make(batch,kind,path,[dict(链路=link,**r) for r in summary],details,state,
+                    def source(row):
+                        method=row.get("回答方式")
+                        if method in ("本地模型","API","Codex"):return "蓝牙 · "+method
+                        return link if kind=="多帧" else "蓝牙"
+                    yield make(batch,kind,path,[dict(链路=source(r),**r) for r in summary],details,state,
                                "已按原始记录复算。"+path.name if summary else "已记录预热，等待后续请求。")
                 except (OSError,TypeError,ValueError,KeyError,IndexError,ArithmeticError) as e:
                     yield make(batch,kind,path,[],details,"需检查","可能仍在写入。"+str(e)[:100])

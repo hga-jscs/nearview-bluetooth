@@ -135,6 +135,11 @@ def test_corrupt_payload(tmp_path,fault):
         assert receive(conn)[0]==Kind.ERROR
     worker.join(3)
     assert len(errors)==1 and isinstance(errors[0],ValueError)
+    report=next(p for p in tmp_path.glob("*.csv") if "汇总" not in p.name)
+    with report.open(encoding="utf-8-sig") as source:
+        row=next(csv.DictReader(source))
+    assert row["异常类型"]=="ValueError"
+    assert row["失败环节"]==("载荷校验" if fault=="hash" else "蓝牙接收")
 
 
 def run_java(directory,ask):

@@ -177,6 +177,9 @@ class Desk(QMainWindow):
         self.vision=Vision(cpu);self.find=peers;self.connector=connector
         self.folder=Path(folder) if folder else ROOT/"联测记录"
         self.main_folder=self.folder;self.cpu=cpu;self.api=None
+        from .视觉接口 import ApiConfig,ApiError
+        try:self.api_config=ApiConfig.from_env() if os.getenv("NEARVIEW_API_KEY") else None
+        except ApiError:self.api_config=None
         from .自然朗读 import available as has_voice
         self.voice_speed=1. if has_voice() else None
         self.devices=[];self.closed=False;self.token=0;self.worker=None;self.conn=None
@@ -322,7 +325,9 @@ class Desk(QMainWindow):
     def set_model(self,config):
         if self.worker is not None:raise RuntimeError("连接期间不可切换推理服务")
         from .在线问答 import Codex
-        if config is not None and not isinstance(config,Codex):raise ValueError("当前仅支持本地模型或 Codex")
+        from .视觉接口 import ApiConfig
+        if config is not None and not isinstance(config,(Codex,ApiConfig)):raise ValueError("问答方式无效")
+        if isinstance(config,ApiConfig):self.api_config=config
         if self.api==config:return
         old=self.vision
         self.api=config;self.vision=Vision(self.cpu,config)
@@ -335,13 +340,17 @@ class Desk(QMainWindow):
         self.warm.setEnabled(True)
         self.warm.setText(" 测速一次" if config else " 预热模型")
         self.warm.setToolTip("发送一张内置合成题图，可能计费。" if config else "在电脑上加载本地模型")
-        self.settings.setText("Codex  ·  设置" if config else "本地模型  ·  设置")
+        name="API" if isinstance(config,ApiConfig) else "Codex" if config else "本地模型"
+        self.settings.setText(name+"  ·  设置")
         self.settings.setToolTip(config.model if config else "Qwen3-VL 2B")
-        self.answer_title.setText("Codex 回答" if config else "本地回答")
-        self.setWindowTitle("近景助手  ·  "+("Codex 工作台" if config else "离线工作台"))
-        self.privacy.setText("蓝牙接收    /    画面和问题发往 Codex    ·    语音本机识别" if config else
+        self.show_route(name)
+        self.note((name+"    ·    未发送请求，可用合成题图测速。") if config else "已切回本地推理。")
+    def show_route(self,name):
+        online=name!="本地模型"
+        self.answer_title.setText(name+" 回答" if online else "本地回答")
+        self.setWindowTitle("近景助手  ·  "+(name+" 工作台" if online else "离线工作台"))
+        self.privacy.setText("蓝牙接收    /    画面和问题发往 "+name+"    ·    语音本机识别" if online else
                              "经典蓝牙  /  RFCOMM       本地推理  ·  现场照片和录音不落盘")
-        self.note(("Codex    ·    未发送请求，可用合成题图测速。") if config else "已切回本地推理。")
     def prepare(self):
         if not self.warm.isEnabled():return
         api=self.api;current=self.vision;refine=self.refine.isChecked()
@@ -357,7 +366,7 @@ class Desk(QMainWindow):
                         if first is None and token.strip():first=time.perf_counter()
                     if first is None:raise ValueError("未收到首字")
                     elapsed=time.perf_counter()-start
-                    self.push.emit(-1,"probe",f"Codex 合成图测速    首字 {(first-start)*1000:.0f} ms    全文 {elapsed*1000:.0f} ms    不含蓝牙和语音识别")
+                    self.push.emit(-1,"probe",f"{api.model} 合成图测速    首字 {(first-start)*1000:.0f} ms    全文 {elapsed*1000:.0f} ms    不含蓝牙和语音识别")
                 else:
                     if self.voice_speed:
                         try:
@@ -378,7 +387,8 @@ class Desk(QMainWindow):
                     self.push.emit(-1,"warm",(current.model.device,status))
             except Exception as e:
                 from .在线问答 import OnlineError
-                self.push.emit(-1,"oops",str(e) if not api or isinstance(e,OnlineError) else "请检查服务配置及题图文件")
+                from .视觉接口 import ApiError
+                self.push.emit(-1,"oops",str(e) if not api or isinstance(e,(ApiError,OnlineError)) else "请检查服务配置及题图文件")
         threading.Thread(target=work,daemon=True).start()
     def connect_named(self,name,wait):
         people=[i for i,p in enumerate(self.devices) if p.name==name and p.is_phone]
@@ -415,7 +425,12 @@ class Desk(QMainWindow):
                 with stream as conn:
                     if ticket!=self.token or self.closed:return
                     self.conn=conn
-                    serve(conn,self.folder,self.vision.ask,post,api=self.api,enhanced=enhanced,voice_speed=self.voice_speed)
+                    from .识图 import AnswerChoices
+                    choices=AnswerChoices(self.vision,self.api_config)
+                    try:
+                        serve(conn,self.folder,self.vision.ask,post,api=self.api,enhanced=enhanced,
+                              voice_speed=self.voice_speed,choices=choices)
+                    finally:choices.close()
                 post("offline","手机已断开，可以重新连接。")
             except Exception as exc:
                 post("offline","连接未完成或已中断。请先在手机端点「等待电脑连接」，再重试。 "+str(exc)[:105])
@@ -426,6 +441,8 @@ class Desk(QMainWindow):
             try:conn.shutdown(socket.SHUT_RDWR)
             except OSError:pass
             conn.close()
+        from .视觉接口 import ApiConfig
+        self.show_route("API" if isinstance(self.api,ApiConfig) else "Codex" if self.api else "本地模型")
         self.note(why);badge(self.state,"未连接","idle")
         self.question.clear();self.answer.clear();self.levels.clear();self.detail.setText("等待提问")
         self.viewer.reset("等待手机连接","连接后，这里会显示本次收到的照片")
@@ -456,13 +473,20 @@ class Desk(QMainWindow):
                 self.note(data if name=="probe" else ("测速未完成  " if self.api else "预热失败  ")+data[:140])
         elif name=="speech_unavailable":self.note("无法加载精听模型，将使用本机 Vosk 初稿。")
         elif name=="offline":self.stop(data)
+        elif name=="route":self.show_route(data)
         elif name=="device":
             self.lines.clear();self.draw_rows();self.last_mode=None;self.running=""
             self.metrics(None,None,None);self.bar.setValue(0);self.activity.setText("已连接")
             self.link_button.setText(" 断开手机");badge(self.state,"蓝牙已连接","ok")
             self.viewer.reset("等待画面","在手机端打开相机，拍照提问或按住说话")
             voice="手机离线朗读" if data.get("tts") else ("电脑离线朗读 · 蓝牙回传" if data.get("replyAudio") else "文字回答")
-            self.note(("在线 · "+self.api.model+"    /    " if self.api else "")+f'{data["model"]}    ·    Android {data["android"]}    ·    '+voice+"    ·    可在手机端「实验」选择回放。")
+            if data.get("voiceChoice"):
+                voice="手机离线 / 电脑朗读可选" if data.get("replyAudio") else "手机离线朗读"
+            if data.get("maxFrames")==10:
+                video="、".join(name for bit,name in ((1,"H.264"),(2,"H.265")) if data.get("video",0)&bit)
+                voice+="    ·    最多 10 帧"+(" · "+video if video else "")
+            source="手机选择模型    /    " if data.get("手机选择模型") else ("在线 · "+self.api.model+"    /    " if self.api else "")
+            self.note(source+f'{data["model"]}    ·    Android {data["android"]}    ·    '+voice+"    ·    可在手机端「实验」选择回放。")
         elif name=="clock":
             if data["交集有效"] and data["独立复核相容"]:
                 self.note(f'对时第 {data["轮次"]} 轮 · 偏差区间半宽 {data["半宽微秒"]/1000:.2f} ms · 独立探针相容')

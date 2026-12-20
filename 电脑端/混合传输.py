@@ -80,7 +80,7 @@ def exchange(conn,report,req,meta,ask,event,start,info,*,enhanced=False):
                 if speech:speech.q.put_nowait(None)
             elif k==K.IMG_BEGIN and size is None and not i:
                 obj=metadata(b);size=obj.get("length");expected=obj.get("sha256")
-                if type(size)!=int or not 0<size<=2097152 or not re.fullmatch(r"[0-9a-f]{64}",str(expected)):
+                if type(size)!=int or not 0<size<=report.max_image or not re.fullmatch(r"[0-9a-f]{64}",str(expected)):
                     raise ValueError("图片声明无效")
                 if policy=="A" and not audio_end:raise ValueError("策略 A 过早传图")
             elif k==K.DATA and size and not img_end:
@@ -154,7 +154,7 @@ def exchange(conn,report,req,meta,ask,event,start,info,*,enhanced=False):
                 canceled=True;stopped.set();continue
             if k==K.RESULT and i==0:
                 result=metadata(b);break
-            if k!=K.TRACE or i!=len(trace) or len(trace)>3100 or not b or len(b)%TRACE.size:raise ValueError("时间线错误")
+            if k!=K.TRACE or i!=len(trace) or len(trace)+len(b)//TRACE.size>report.max_image//1024+1000 or not b or len(b)%TRACE.size:raise ValueError("时间线错误")
             trace.extend(TRACE.iter_unpack(b))
         canceled=canceled or result.get("cancel") is True
         audioQ=[];nb={5:0,12:0};lengths={5:0,12:0}

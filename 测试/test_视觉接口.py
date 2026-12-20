@@ -65,9 +65,10 @@ def test_addresses(addr):
 def test_inference(endpoint,model):
     base,calls=endpoint
     cfg=ApiConfig(base+"/chat/completions/",model,TEST_KEY)
-    # 仅对旧适配器的隔离单元测试，当前程序不再接受此配置。
-    with pytest.raises(ValueError):Vision(api=cfg)
-    v=ApiModel(cfg)
+    vision=Vision(api=cfg)
+    vision.warmup()
+    v=vision.model
+    assert isinstance(v,ApiModel)
     try:
         assert v.device==model and calls==[]
         tokens=list(v.ask(Image.open(io.BytesIO(PHOTO)),QUESTION))
@@ -156,12 +157,73 @@ def test_dialog_never_sends_by_default(endpoint,tmp_path,monkeypatch):
     try:
         assert w.api is None
         d=ModelSettings(w)
-        assert d.mode.count()==2 and d.mode.currentIndex()==0 and not hasattr(d,"key")
+        assert d.mode.count()==3 and d.mode.currentIndex()==0 and d.api_fields.isHidden()
+        assert d.key.echoMode()==d.key.EchoMode.Password
         d.mode.setCurrentIndex(1);d.apply()
         assert not d.config.allow_batch
         w.set_model(d.config)
         assert w.folder==tmp_path/"在线记录" and w.answer_title.text()=="Codex 回答"
         w.set_model(None)
         assert w.folder==tmp_path/"联测记录" and w.answer_title.text()=="本地回答"
+        api=ModelSettings(w);api.mode.setCurrentIndex(2)
+        api.base.setText(endpoint[0]);api.model.setText("stream");api.key.setText(TEST_KEY);api.apply()
+        w.set_model(api.config)
+        assert w.api_config==api.config and w.answer_title.text()=="API 回答"
+        w.set_model(None);assert w.api_config==api.config
         assert not endpoint[1]
     finally:w.close()
+
+def test_three_choices_one_connection(tmp_path,endpoint,monkeypatch):
+    from 电脑端.识图 import AnswerChoices
+    from 电脑端.多帧传输 import GROUP,ITEM
+    from 电脑端.实测复核 import images
+    monkeypatch.setattr("电脑端.识图.executable",lambda:"codex")
+    base,calls=endpoint
+    default=Vision()
+    def answer(photo,prompt):
+        assert len(photo.frames)==10
+        yield "本地"
+    monkeypatch.setattr(default,"ask",answer)
+    monkeypatch.setattr(CodexVision,"ask",lambda self,frames,q,times: iter(["Codex"]))
+    choices=AnswerChoices(default,ApiConfig(base,"stream",TEST_KEY))
+    for meta,live in [({"route":1},True),({"route":2,"confirm":True},False),({"route":3},True),({},True)]:
+        with pytest.raises(ValueError):choices.select(meta,live)
+    phone,pc=socket.socketpair();phone.settimeout(10);pc.settimeout(10)
+    errors=[]
+    def worker():
+        try:
+            with pc:serve(pc,tmp_path,default.ask,choices=choices)
+        except Exception as exc:errors.append(exc)
+    t=threading.Thread(target=worker,daemon=True);t.start()
+    with phone:
+        send(phone,K.HELLO,data=json.dumps(dict(model="test",android="5",sdk=22,series=1,maxFrames=10,routeChoice=1,video=3)).encode())
+        reply=receive(phone)[3];offer=json.loads(reply)
+        assert offer["routes"]==7 and offer["maxFrames"]==10 and TEST_KEY.encode() not in reply
+        group=GROUP.pack(b"NVS1",640,10,0,0,0,1000,11000000)
+        group+=b"".join(ITEM.pack(2000000+i*1000000,len(PHOTO))+PHOTO for i in range(10))
+        for req,(route,expected) in enumerate([(0,"本地"),(2,"黄色"),(1,"Codex"),(0,"本地")],1):
+            meta=dict(kind="image",length=len(group),sha256=hashlib.sha256(group).hexdigest(),
+                      question=QUESTION,repeat=0,route=route,confirm=route!=0)
+            send(phone,K.BEGIN,req,data=json.dumps(meta).encode())
+            for i in range(0,len(group),1024):send(phone,K.DATA,req,i//1024,group[i:i+1024])
+            send(phone,K.END,req,(len(group)+1023)//1024)
+            assert receive(phone)==(K.READY,req,0,b"")
+            chunks=[]
+            while True:
+                kind,r,seq,chunk=receive(phone)
+                assert r==req and seq==len(chunks)
+                if kind==K.DONE:break
+                assert kind==K.TEXT;chunks.append(chunk)
+            assert b"".join(chunks).decode()==expected
+            send(phone,K.RESULT,req,data=TIMES.pack(1000,2000,3000,4000))
+            assert receive(phone)==(K.DONE,req,0,b"")
+    t.join(4);choices.close();default.close()
+    assert not errors and not t.is_alive() and len(calls)==1
+    content=calls[0][2]["messages"][-1]["content"]
+    assert len(content)==11 and all(x["type"]=="image_url" for x in content[:-1])
+    assert "-9000" in content[-1]["text"] and QUESTION in content[-1]["text"]
+    rows=[json.loads(x) for x in next(tmp_path.glob("*-多帧.jsonl")).read_text("utf8").splitlines()]
+    assert [r["回答方式"] for r in rows]==["本地模型","API","Codex","本地模型"]
+    assert len(images(rows)[0])==3
+    for p in tmp_path.iterdir():
+        if p.is_file():assert TEST_KEY.encode() not in p.read_bytes() and QUESTION.encode() not in p.read_bytes()

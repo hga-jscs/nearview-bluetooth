@@ -25,7 +25,7 @@ final class Mixed {
         volatile int width,height;
         volatile boolean live;
         synchronized void image(byte[] data){
-            if(data==null||data.length<1||data.length>2097152){fail("图像大小异常");return;}
+            if(data==null||data.length<1||data.length>Link.MAX_IMAGE){fail("图像大小异常");return;}
             imageAt=now();jpeg=data;notifyAll();
         }
         synchronized void pcm(byte[] data,long at){
@@ -153,7 +153,7 @@ final class Mixed {
         if(!Arrays.asList("A","B","C","D").contains(policy))throw new IOException("无效策略");
         String meta="{\"kind\":\"mixed\",\"mode\":\""+mode+"\",\"policy\":\""+policy+
           "\",\"sample\":\""+sample+"\",\"rep\":"+repeat+",\"size\":"+size+",\"seconds\":"+seconds+
-          ",\"window\":"+window+",\"format\":\"pcm16le-16000-mono\",\"start\":"+feed.start+"}";
+          ",\"window\":"+window+",\"format\":\"pcm16le-16000-mono\",\"start\":"+feed.start+link.routeFields()+"}";
         link.send(Link.BEGIN,id,0,utf8(meta));
         Thread reader=new Thread(this::receive,"BluetoothAck");
         reader.setDaemon(true);reader.start();

@@ -4,6 +4,10 @@ import struct
 from PIL import Image,ImageEnhance,ImageFilter
 from .画面重建 import Decoder, Rebuilt, METHODS, MAGIC, HEADER as DELTA
 
+from .视频解码 import VIDEO_METHODS,decode_units
+
+COUNTS=(2,3,4,5,10)
+ALL_METHODS=METHODS+VIDEO_METHODS
 GROUP=struct.Struct("!4sHBBBBHQ")
 ITEM=struct.Struct("!QI")
 FILTERS=("原图","轻锐化","增强对比度")
@@ -15,21 +19,25 @@ def enhance(im,method):
 def restore_group(packet):
     if len(packet)<GROUP.size:raise ValueError("画面组头缺失")
     magic,edge,n,mode,adjust,trial,gap,press=GROUP.unpack_from(packet)
-    if (magic!=b"NVS1" or edge not in (320,640,960) or n not in (2,3,4)
-        or mode>2 or adjust>2 or trial>2 or gap not in (250,500,1000) or not 0<press<2**60):
+    if (magic!=b"NVS1" or edge not in (320,640,960) or n not in COUNTS
+        or mode>=len(ALL_METHODS) or (mode>=3 and trial!=0) or adjust>2 or trial>2 or gap not in (250,500,1000) or not 0<press<2**60):
         raise ValueError("画面组参数无效")
     decoder=Decoder(edge)
     pos=GROUP.size
-    times=[];sizes=[];images=[];kinds=[]
+    times=[];sizes=[];images=[];kinds=[];units=[]
     for i in range(n):
         if pos+ITEM.size>len(packet):raise ValueError("帧描述不完整")
         stamp,size=ITEM.unpack_from(packet,pos)
         pos+=ITEM.size
-        if (not 0<size<=len(packet)-pos or not 0<stamp<=press or press-stamp>5_000_000
+        if (not 0<size<=len(packet)-pos or not 0<stamp<=press or press-stamp>(5_000_000 if n<=4 else 11_000_000)
                 or (times and stamp<=times[-1])):
             raise ValueError("画面长度或采集时间不符")
         data=packet[pos:pos+size]
         pos+=size
+        times.append(stamp);sizes.append(size)
+        if mode>=3:
+            units.append(data)
+            continue
         if mode:
             if len(data)<DELTA.size or not data.startswith(MAGIC) or data[4]!=mode or DELTA.unpack_from(data)[3]!=i+1:
                 raise ValueError("组内差分帧不匹配")
@@ -42,15 +50,17 @@ def restore_group(packet):
                 im=raw.convert("RGB")
             kinds.append("整图")
         images.append(enhance(im,adjust))
-        times.append(stamp);sizes.append(size)
     if pos!=len(packet) or press-times[-1]>1_200_000:raise ValueError("尾帧过期或载荷未结束")
+    if units:
+        decoded,kinds=decode_units(units,mode,edge)
+        images=[enhance(im,adjust) for im in decoded]
     out=BytesIO()
     images[-1].save(out,format="PNG",compress_level=1)
     photo=Rebuilt(out.getvalue())
     photo.frames=images
     photo.times=times
     photo.sent_size=len(packet)
-    photo.method=METHODS[mode]
+    photo.method=ALL_METHODS[mode]
     photo.kind=f"{n} 帧 · {edge}px"
     photo.meta={"帧数":n,"长边":edge,"压缩":photo.method,"处理":FILTERS[adjust],
                 "标记":("现场","对照","预热")[trial],"计划间隔毫秒":gap,"选择时刻微秒":press,

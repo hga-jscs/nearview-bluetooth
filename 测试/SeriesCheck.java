@@ -20,10 +20,19 @@ public class SeriesCheck {
         List<FrameSeries.Shot<Integer>> a=ring.select(3,500,10000000L);
         check(ring.frames.size()<=10&&a.size()==3&&a.get(0).image==36&&a.get(2).image==40);
         check(ring.select(3,500,13000000L).isEmpty());
+        for(int count:new int[]{5,10})for(int step:new int[]{250,500,1000}){
+            FrameSeries.Ring<Integer> large=new FrameSeries.Ring<>();
+            long period=step*(count==10?1000L:500L);
+            for(int i=0;i<10;i++)large.add(i,1000000+i*period);
+            List<FrameSeries.Shot<Integer>> selected=large.select(count,step,1000000+9*period+50000);
+            check(selected.size()==count);
+            for(int i=1;i<count;i++)check(selected.get(i).at-selected.get(i-1).at==step*1000L);
+            check(large.select(6,step,1000000+9*period).isEmpty());
+        }
         try(Socket socket=new Socket("127.0.0.1",Integer.parseInt(args[0]))){
             socket.setSoTimeout(110000);socket.setTcpNoDelay(true);
             Link link=new Link(socket.getInputStream(),socket.getOutputStream());
-            String config=link.hello("{\"model\":\"Java 回环\",\"android\":\"test\",\"sdk\":22,\"series\":1,\"frameCodec\":1,\"codex\":1}");
+            String config=link.hello("{\"model\":\"Java 回环\",\"android\":\"test\",\"sdk\":22,\"series\":1,\"maxFrames\":10,\"frameCodec\":1,\"codex\":1}");
             check(config.contains("series"));
             link.synchronize();
             for(int edge:new int[]{320,640,960}){
@@ -44,6 +53,19 @@ public class SeriesCheck {
                     }
                 }
                 link.synchronize();
+            }
+            check(config.contains("maxFrames"));
+            for(int count:new int[]{5,10}){
+                long now=Mixed.now();
+                long[] times=new long[count];
+                for(int i=0;i<count;i++)times[i]=now-(count-i-1)*1000000L;
+                byte[] data=FrameSeries.encode(320,times,now,1000,2,0,0,i->sample(320,0),CompressionCheck::jpeg);
+                if(count==10){
+                    Mixed.Feed f=new Mixed.Feed();
+                    Mixed.play(f,data,new byte[640*8]);
+                    Mixed.Times t=new Mixed(link,f,null).run("voice","D","live",0,0,0,4096);
+                    check(t.failure.isEmpty()&&!t.response.isEmpty());
+                }else link.transfer(data,0,"这是什么？",null,Mixed.now()-now,now);
             }
             link.ping();
         }

@@ -63,7 +63,7 @@ def run_series(tmp_path,monkeypatch,vision=None,config=None):
            ROOT/"测试/CompressionCheck.java",ROOT/"测试/SeriesCheck.java"]
     subprocess.run(["javac","-encoding","UTF-8","-d",tmp_path,*files],check=True,timeout=90)
     def ask(p,q):
-        assert len(p.frames)==3 and p.times==sorted(p.times)
+        assert len(p.frames) in (3,5,10) and p.times==sorted(p.times)
         assert all(im.width*4==im.height*3 for im in p.frames)
         if vision:yield from vision.ask(p,q)
         else:yield "蓝色"
@@ -84,14 +84,16 @@ def run_series(tmp_path,monkeypatch,vision=None,config=None):
             finally:
                 if child.poll() is None:child.terminate()
     rows=[json.loads(x) for x in next(tmp_path.glob("*-多帧.jsonl")).read_text("utf8").splitlines()]
-    assert len(rows)==(1 if config else 10)
-    assert all(sum(r["各帧字节"])+GROUP.size+3*ITEM.size==r["总字节"] for r in rows)
+    assert len(rows)==(1 if config else 12)
+    assert all(sum(r["各帧字节"])+GROUP.size+r["帧数"]*ITEM.size==r["总字节"] for r in rows)
     for item in rows:
         if item["模式"]=="拍照":
             assert item["编码毫秒"]<=item["准备毫秒"]
             assert abs(item["含准备首字毫秒"]-item["首字毫秒"]-item["准备毫秒"])<0.002
     if not config:
-        assert sum(r["模式"]=="语音" for r in rows)==1
+        assert sum(r["模式"]=="语音" for r in rows)==2
+        assert [r["帧数"] for r in rows]==[3]*10+[5,10]
+        assert rows[-1]["采集微秒"][-1]-rows[-1]["采集微秒"][0]==9000000
         assert all(r["帧型"][1]=="复用" for r in rows if r["压缩"]!="整图 JPEG")
         assert len(next(tmp_path.glob("*-对时.jsonl")).read_text("utf8").splitlines())==4
 

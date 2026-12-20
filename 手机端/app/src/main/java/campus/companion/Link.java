@@ -8,6 +8,7 @@ import java.util.UUID;
 
 /** 一个工作线程独占 RFCOMM 读写。标准 JDK 也能运行同一段传输代码。 */
 final class Link {
+    static final int MAX_IMAGE=6*1024*1024;
     static final UUID SERVICE=UUID.fromString("a5f16b86-23d2-4a1e-90ba-e1a68374bd26");
     static final int HELLO=1, PING=2, PONG=3, BEGIN=4, DATA=5, END=6, READY=7,
         TEXT=8, DONE=9, ERROR=10, RESULT=11, SPEAK=18, REPLY_AUDIO=19, AUDIO_LOADED=20,
@@ -17,6 +18,12 @@ final class Link {
     final DataInputStream in;
     private final DataOutputStream out;
     private int lastId=0;
+    // -1 表示兼容旧电脑。选择和同意状态属于本次请求，不能沿用上一题。
+    int route=-1;
+    String routeFields(){
+        if(route<0)return "";
+        return ",\"route\":"+route+(route==0?"":",\"confirm\":true");
+    }
     int nextId(){return ++lastId;}
 
     interface Reply { void show(String value); }
@@ -137,7 +144,7 @@ final class Link {
         return transfer(bytes,repeat,question,reply,-1,0);
     }
     Times transfer(byte[] bytes,int repeat,String question,Reply reply,long encodingUs,long actionUs) throws IOException {
-        if(bytes.length<1||bytes.length>2097152)throw new IOException("图片超过 2 MiB 或文件为空");
+        if(bytes.length<1||bytes.length>MAX_IMAGE)throw new IOException("图片超过 6 MiB 或文件为空");
         int id=++lastId,seq=0;
         boolean photo=question!=null;
         String meta="{\"kind\":\""+(photo?"image":"bulk")+"\",\"length\":"+bytes.length+
@@ -148,6 +155,7 @@ final class Link {
         if(encodingUs>=0 && actionUs>0)
             meta=meta.substring(0,meta.length()-1)+",\"encodingUs\":"+encodingUs+
                 ",\"beforeSendUs\":"+(System.nanoTime()/1000-actionUs)+"}";
+        if(photo)meta=meta.substring(0,meta.length()-1)+routeFields()+"}";
         byte[] header=meta.getBytes(StandardCharsets.UTF_8);
         long start=System.nanoTime();
         send(BEGIN,id,0,header);

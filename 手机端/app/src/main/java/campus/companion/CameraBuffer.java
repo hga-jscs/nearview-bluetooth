@@ -23,9 +23,11 @@ final class CameraBuffer implements TextureView.SurfaceTextureListener {
     long frameAt;
     int edge=640, gap=500, previewWidth;
     final FrameSeries.Ring<Bitmap> ring=new FrameSeries.Ring<>();
-    void reset(){ring.frames.clear();last=null;frameAt=0;}
-    void configure(int length,int step){
-        if(edge!=length||gap!=step){edge=length;gap=step;reset();}
+    private long nextSample;
+    private int count=3;
+    void reset(){ring.frames.clear();last=null;frameAt=nextSample=0;}
+    void configure(int length,int step,int number){
+        if(edge!=length||gap!=step||count!=number){edge=length;gap=step;count=number;reset();}
     }
     private Camera camera;
     private boolean enabled,ready;
@@ -37,13 +39,18 @@ final class CameraBuffer implements TextureView.SurfaceTextureListener {
     private final Runnable sample=new Runnable() {
         @Override public void run() {
             if(camera==null || !enabled) return;
-            if(ready && view.isAvailable()) {
+            // 十帧时按绝对时刻采样，避免积累截图耗时，最多只留十张位图。
+            long period=count==10?gap*1000L:gap*500L;
+            if(ready && view.isAvailable() && Mixed.now()>=nextSample) {
                 ready=false;
                 long at=Mixed.now();
                 Bitmap frame=view.getBitmap(edge*3/4,edge);
-                if(frame!=null){last=frame;frameAt=at;ring.add(frame,at);}
+                if(frame!=null){
+                    last=frame;frameAt=at;ring.add(frame,at);
+                    nextSample=(nextSample==0||at-nextSample>period/3?at:nextSample)+period;
+                }
             }
-            ui.postDelayed(this,Math.max(60,gap/2-(Mixed.now()-frameAt)/1000));
+            ui.postDelayed(this,Math.max(20,(nextSample-Mixed.now()+999)/1000));
         }
     };
     Bitmap latest() {return last;}

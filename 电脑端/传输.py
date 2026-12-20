@@ -83,9 +83,9 @@ def expected_payload(size,repeat):
     return bytes((i*37+(i>>8)+repeat*17)&255 for i in range(size))
 
 
-def validate_begin(obj):
+def validate_begin(obj,max_image=2*1024**2):
     kind,size,rep=obj.get("kind"),obj.get("length"),obj.get("repeat")
-    if type(size) is not int or type(rep) is not int or not 0<size<=2*1024**2:
+    if type(size) is not int or type(rep) is not int or not 0<size<=max_image:
         raise ValueError("传输大小无效")
     if not isinstance(obj.get("sha256"),str) or len(obj["sha256"])!=64:
         raise ValueError("缺少内容摘要")
@@ -107,7 +107,8 @@ def milliseconds(value):
 
 
 COLUMNS=("时间","连接批次","请求编号","类别","轮次","载荷字节","收到字节","结果","手机往返毫秒",
-         "手机收齐确认毫秒","手机首字毫秒","手机全文毫秒","电脑收包毫秒","电脑识图首字毫秒","含确认有效速率kbps")
+         "手机收齐确认毫秒","手机首字毫秒","手机全文毫秒","电脑收包毫秒","电脑识图首字毫秒","含确认有效速率kbps",
+         "回答方式","压缩方式","帧数","失败环节","异常类型")
 
 
 class Recorder:
@@ -117,13 +118,15 @@ class Recorder:
         self.rows=[]
         self.images=None
         self.clock=None
+        self.max_image=2*1024**2
+        self.route="本地模型"
         self.fresh=None
 
     def frames(self,photo,req,mode,ready,first,done,release=-1):
         if not hasattr(photo,"meta"):return
         from .时钟同步 import record
         corrected=self.clock.convert(photo.times)
-        trace={**photo.meta,**corrected,"请求":req,"模式":mode,"收齐毫秒":ready,
+        trace={**photo.meta,**corrected,"回答方式":self.route,"请求":req,"模式":mode,"收齐毫秒":ready,
                "首字毫秒":first,"全文毫秒":done,"提问至松手毫秒":release}
         if trace["标记"]=="现场" and corrected and self.arrival>=corrected["校正采集微秒"][-1]-corrected["对时半宽微秒"]:
             trace["末帧采样至电脑收齐毫秒"]=round((self.arrival-corrected["校正采集微秒"][-1])/1000,3)
@@ -133,7 +136,10 @@ class Recorder:
         if data.startswith(b"NVS1"):
             if self.clock is None:raise ValueError("请升级两端后再使用多帧")
             from .多帧传输 import restore_group
-            return restore_group(data)
+            photo=restore_group(data)
+            if photo.meta["标记"]!="现场" and self.route!="本地模型":
+                raise ValueError("多帧与能耗实验仅使用本地模型")
+            return photo
         if self.images is None:
             if data.startswith(b"NVF1"):raise ValueError("当前连接未启用差分画面")
             return data
@@ -202,13 +208,15 @@ def send_speech(conn,report,req,answer,event):
     event("reply_audio",result)
 
 
-def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed=None):
+def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed=None,choices=None):
     """单连接顺序处理。仅记录设备版本和测量值，提问与图片不写入日志。"""
     report=Recorder(folder)
     report.voice_speed=voice_speed
     from .在线问答 import Codex,OnlineError
+    from .视觉接口 import ApiConfig
     online=isinstance(api,Codex)
-    if api is not None and not online:raise ValueError("仅支持本地模型和 Codex")
+    if api is not None and not (online or isinstance(api,ApiConfig) and choices is not None):
+        raise ValueError("API 需要手机选择并明确确认")
     event=notify or (lambda name, data: None)
     req=previous=0
     row=None
@@ -219,29 +227,45 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
         hello=metadata(data)
         info=device_info(hello)
         settings={}
-        if not info["tts"] and type(hello.get("replyAudio")) is int and hello["replyAudio"]==1:
+        switchable=choices is not None and hello.get("routeChoice")==1
+        if switchable:
+            settings.update(choices.offer())
+            info["手机选择模型"]=True
+        elif isinstance(api,ApiConfig):
+            raise ValueError("请更新手机以支持 API 确认")
+        selectable=hello.get("voiceChoice")==1
+        if selectable:info["voiceChoice"]=1
+        if (selectable or not info["tts"]) and type(hello.get("replyAudio")) is int and hello["replyAudio"]==1:
             from .离线朗读 import available
             if voice_speed is not None or available():
                 settings["replyAudio"]=1
                 info["replyAudio"]=1
+                if selectable:settings["naturalVoice"]=int(voice_speed is not None)
         if type(hello.get("series")) is int and hello["series"]==1:
             from .时钟同步 import Clock
             settings["series"]=info["series"]=1
             report.clock=Clock()
+            if hello.get("maxFrames")==10:
+                from .视频解码 import support
+                report.max_image=6*1024**2
+                settings["maxFrames"]=info["maxFrames"]=10
+                settings["video"]=support()
+                info["video"]=settings["video"] & (hello["video"] if type(hello.get("video")) is int else 0)
         trial=None
         if type(hello.get("frameCodec")) is int and hello["frameCodec"]==1:
             from .画面重建 import Decoder
             from .压缩实验 import CompressionTrial
             settings["frameCodec"]=1
-            if api is None:report.images=Decoder()
+            if api is None or switchable:report.images=Decoder()
             trial=CompressionTrial(report.folder,report.batch,"本机回环" if info["model"]=="Java 回环" else "蓝牙")
-        if api is not None:
+        if api is not None and not switchable:
             if online and hello.get("codex")!=1:raise ValueError("请先更新手机端再启用 Codex")
+            report.route="Codex"
             info.update({"推理方式":"Codex","视觉模型":api.model})
             settings["codex"]=1
         greeting=json.dumps(settings).encode("utf8") if settings else b""
         report.device(info)
-        if api is not None:
+        if api is not None and not switchable:
             (report.folder/(report.batch+"-推理.json")).write_text(json.dumps(
                 {"推理方式":info["推理方式"],"模型":api.model,"批量回放":api.allow_batch},ensure_ascii=False,indent=2),encoding="utf8")
         send(conn,Kind.READY,data=greeting)
@@ -280,15 +304,21 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
                 if trial is None:raise ValueError("未协商压缩协议")
                 trial.receive_frame(conn,req,meta,len(data),notify)
                 continue
+            current_ask=ask
+            if switchable and meta.get("kind") in ("image","mixed"):
+                live=meta["kind"]=="image" or meta.get("mode")=="voice"
+                report.route,current_ask=choices.select(meta,live)
+                event("route",report.route)
             if meta.get("kind")=="mixed":
                 if meta.get("mode")=="window" and trial is None:raise ValueError("未协商窗口实验")
-                if api is not None and meta.get("mode")=="paired" and not api.allow_batch:
+                if not switchable and api is not None and meta.get("mode")=="paired" and not api.allow_batch:
                     raise ValueError("在线模式不允许批量回放，请切换本地模型")
                 from .混合传输 import exchange
-                reply=exchange(conn,report,req,meta,ask,event,start,info,enhanced=enhanced)
+                reply=exchange(conn,report,req,meta,current_ask,event,start,info,enhanced=enhanced)
                 if "replyAudio" not in settings:reply=""
                 continue
-            task,size,rep=validate_begin(meta)
+            task,size,rep=validate_begin(meta,report.max_image)
+            stage="蓝牙接收"
             row={"时间":time.strftime("%Y-%m-%d %H:%M:%S"),"连接批次":report.batch,"请求编号":req,
                  "类别":"数据" if task=="bulk" else "照片","轮次":rep,"载荷字节":size,"收到字节":0}
             buf=bytearray()
@@ -304,28 +334,41 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
                 raise ValueError("缺少结束标志")
             report.arrival=clock_us()
             row["电脑收包毫秒"]=milliseconds(report.arrival-start)
+            stage="载荷校验"
             if hashlib.sha256(buf).hexdigest()!=meta["sha256"]:
                 raise ValueError("文件内容校验失败")
             send(conn,Kind.READY,req)
             if task=="image":
-                if ask is None:
+                if current_ask is None:
                     raise ValueError("当前未启用识图")
+                stage="画面解码"
+                row["回答方式"]=report.route
+                if buf.startswith(b"NVS1") and len(buf)>=8:
+                    from .多帧传输 import ALL_METHODS
+                    row["帧数"]=buf[6]
+                    row["压缩方式"]=ALL_METHODS[buf[7]] if buf[7]<len(ALL_METHODS) else "未知"
                 photo=report.restore(bytes(buf))
+                stage="模型推理"
                 event("photo",(photo,meta["question"]))
                 started=clock_us()
                 count=0
-                for token in ask(photo,meta["question"]):
+                for token in current_ask(photo,meta["question"]):
                     if not token or (not count and not token.strip()):
                         continue
                     if not count:
                         row["电脑识图首字毫秒"]=milliseconds(clock_us()-started)
+                    stage="回答回传"
                     send(conn,Kind.TEXT,req,count,token.encode("utf-8"))
+                    stage="模型推理"
                     event("text",token)
                     if "replyAudio" in settings and len(reply)<=160:reply+=token
                     count+=1
                 if not count:
+                    stage="模型未返回文字"
                     raise ValueError("模型未返回答案")
+                stage="回答回传"
                 send(conn,Kind.DONE,req,count)
+            stage="手机确认"
             k,r,i,values=receive(conn)
             if (k,r,i)!=(Kind.RESULT,req,0) or len(values)!=TIMES.size:
                 raise ValueError("没有收到手机计时")
@@ -353,6 +396,8 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
     except Exception as error:
         if row is not None:
             row["结果"]="中断" if isinstance(error,(OSError,EOFError)) else "失败"
+            row["失败环节"]=stage
+            row["异常类型"]=type(error).__name__
             report.record(row)
             event("result",row)
         if not isinstance(error,(EOFError,ConnectionError)):

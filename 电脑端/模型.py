@@ -75,7 +75,7 @@ class LocalModel:
         for dev in ([device, None] if device else [None]):
             self.device = dev or "CPU"
             args = [str(LLAMA), "-m", QWEN.name, "--mmproj", VISION.name, "--host", "127.0.0.1",
-                    "--port", str(port), "-c", "5120", "-np", "1", "-t", "5", "-b", "512",
+                    "--port", str(port), "-c", "8192", "-np", "1", "-t", "5", "-b", "512",
                     "-ub", "256", "--no-webui", "--no-warmup", "--no-slots"]
             args += ["--device", dev, "-ngl", "99"] if dev else ["-ngl", "0", "--no-mmproj-offload"]
             with open(os.devnull,"wb") as log:
