@@ -17,6 +17,15 @@ abstract class MobileLayout extends Activity {
     int peerVideo=3,frameLimit=10;
     TextView codecNote,modelNote;
     Switch speak,compress,improve;
+    LinearLayout dialogueCard;
+    Switch attach,jarvis,readSegments;
+    Button chatEntry,taskEntry,newThread;
+    TextView taskHint,step,plan;
+    boolean dialogue,taskMode,legacyVoice;
+    Spinner normalVoice,butlerVoice,roleSpeed;
+    Button checkRole;
+    TextView roleNote,roleResult;
+    static final String[] ROLES={"跟随电脑","派蒙","九条裟罗","奥兹","戴因斯雷布"};
     Button wait,bench,capture,ask,hold,transport,pairedRun,cancel,compression,windows,checkVoice;
     Button power,startPower,backToLab,presets;
     TextView status,info,answer,voiceState,pill,labInfo,answerType,route,powerInfo,powerHint,availability;
@@ -95,13 +104,24 @@ abstract class MobileLayout extends Activity {
         powerTitle=group(body,0,0,6);
         label(powerTitle,"多帧与能耗对照",18,INK,true,1,0);
         backToLab=button(powerTitle,"返回实验",false,44,0,4);
+        dialogueCard=group(body,1,12,8);
+        dialogueCard.setBackground(surface(WHITE,15));
+        LinearLayout entries=group(dialogueCard,0,0,0);
+        chatEntry=button(entries,"语音交互",true,44,1,0);
+        taskEntry=button(entries,"Codex 任务",false,44,1,6);
+        LinearLayout switches=group(dialogueCard,0,0,4);
+        attach=smallSwitch(switches,"附画面");
+        jarvis=smallSwitch(switches,"贾维斯");
+        readSegments=smallSwitch(switches,"朗读");
+        newThread=button(dialogueCard,"新建会话",false,40,0,5);
+        taskHint=label(dialogueCard,"",12,MUTED,false,0,4);
         makeCamera(body);
         makeQuestions(body);
         makeExperiments(body);
         makeSettings(body);
         cancel=button(root,"取消本次任务",false,48,0,0);paint(cancel,0xffffe6e5,0xffab342a,0);
         LinearLayout rail=group(root,0,6,0);rail.setBackgroundColor(WHITE);rail.setElevation(dp(5));
-        String[] names={"拍照提问","语音提问","实验","设置"};
+        String[] names={"拍照提问","语音交互","实验","设置"};
         for(int i=0;i<tabs.length;i++){
             Button tab=button(rail,names[i],false,56,1,0);
             tab.setTextSize(12);tab.setPadding(0,0,0,0);tab.setGravity(Gravity.CENTER);
@@ -109,6 +129,11 @@ abstract class MobileLayout extends Activity {
             tabs[i]=tab;
         }
         setContentView(root);
+    }
+    private Switch smallSwitch(LinearLayout row,String name){
+        Switch sw=new Switch(this);sw.setShowText(false);sw.setText(name);sw.setTextSize(12);
+        sw.setTextColor(INK);sw.setSwitchMinWidth(dp(32));sw.setSwitchPadding(dp(3));
+        add(row,sw,0,44,1,0);return sw;
     }
     private void makeCamera(LinearLayout body){
         stage=new FrameLayout(this);
@@ -143,6 +168,8 @@ abstract class MobileLayout extends Activity {
         ask=button(scene,"拍照提问",true,52,0,0);
         hold=button(scene,"按住说话",true,54,0,0);
         LinearLayout card=group(scene,1,15,12);card.setBackground(surface(WHITE,17));
+        plan=label(card,"",13,MUTED,false,0,3);plan.setVisibility(View.GONE);
+        step=label(card,"",13,MUTED,false,0,3);step.setVisibility(View.GONE);
         answerType=label(card,"模型回答",13,BLUE,true,0,0);
         answer=label(card,"等待提问",20,INK,true,0,6);answer.setTextIsSelectable(true);
         info=label(card,"连接电脑后，打开相机并对准目标。",13,MUTED,false,0,6);
@@ -228,22 +255,33 @@ abstract class MobileLayout extends Activity {
     private void makeSettings(LinearLayout body){
         preferences=group(body,1,0,0);
         LinearLayout models=section("视觉问答");
-        modelMode=choice(models,"回答方式","拍照和语音提问共用。",new String[]{"本地模型","Codex","API"},0);
+        modelMode=choice(models,"回答方式","拍照与普通语音共用。Codex 任务由电脑单独开启。",new String[]{"本地模型","Codex","API"},0);
         modelNote=label(models,"画面留在手机和电脑之间，无需联网。",13,MUTED,false,0,6);
+        LinearLayout roles=section("角色朗读");
+        normalVoice=choice(roles,"问答与任务","语音、任务和新版拍照电脑朗读共用。",ROLES,0);
+        butlerVoice=choice(roles,"贾维斯代配","只改变声音，不会执行任务。",ROLES,0);
+        String[] speeds=new String[14];speeds[0]="跟随电脑";
+        for(int i=1;i<speeds.length;i++)speeds[i]=String.format(java.util.Locale.US,"%.2f ×",(70+i*5)/100.0);
+        roleSpeed=choice(roles,"角色语速","所有角色共用。",speeds,0);
+        roleNote=label(roles,"",13,MUTED,false,0,6);
+        checkRole=button(roles,"角色静音检测",false,44,0,8);
+        roleResult=label(roles,"",13,MUTED,false,0,6);roleResult.setVisibility(View.GONE);
+        roleResult.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout playback=section("回答与声音");
-        speak=toggle(playback,"朗读回答","回答后按媒体音量播放，断开连接后关闭。",false);
+        speak=toggle(playback,"拍照与旧版朗读","新版语音请在「语音交互」页开启角色朗读。",false);
         voiceMode=choice(playback,"朗读方式","手机离线优先速度，电脑合成更自然。",
                 new String[]{"手机离线","电脑拟人"},0);
         voiceState=label(playback,"正在检测离线中文音色",13,MUTED,false,0,6);
         checkVoice=button(playback,"静音检测",false,44,0,8);
         checkVoice.setVisibility(View.GONE);
         LinearLayout series=section("连续取景");
+        label(series,"语音附图只沿用画面长边。说话时自动选 1 至 3 帧，以独立 JPEG 发送。",13,MUTED,false,0,5);
         availability=label(series,"",13,MUTED,false,0,5);
         edge=choice(series,"画面长边","像素越高，细节越多，传输量越大。",
                 new String[]{"320 px","640 px","960 px"},1);
         String[] frameNames=new String[FrameSeries.COUNTS.length];
         for(int i=0;i<frameNames.length;i++)frameNames[i]=FrameSeries.COUNTS[i]+" 帧";
-        frames=choice(series,"关键帧数","每次提问发送的画面数量。",frameNames,1);
+        frames=choice(series,"关键帧数","用于拍照提问和旧版语音。",frameNames,1);
         interval=choice(series,"取帧间隔","间隔越长，覆盖的时间越长。",new String[]{"250 ms","500 ms","1000 ms"},1);
         LinearLayout visual=section("画面处理");
         compress=toggle(visual,"多帧压缩","减少重复画面的传输。关闭后逐帧发送整图 JPEG。",true);
@@ -289,7 +327,7 @@ abstract class MobileLayout extends Activity {
     int selectedAdjustment(){
         return improve.isChecked()?1+enhance.getSelectedItemPosition():0;
     }
-    boolean showingCamera(){return mode==PHOTO||mode==VOICE||powerDetail;}
+    boolean showingCamera(){return mode==PHOTO||(mode==VOICE&&(legacyVoice||attach.isChecked()))||powerDetail;}
     void layoutMode(){
         for(int i=0;i<tabs.length;i++){
             boolean selected=i==mode;
@@ -298,6 +336,12 @@ abstract class MobileLayout extends Activity {
             tabs[i].setSelected(selected);
             tabs[i].setCompoundDrawables(null,new NavigationIcon(i,color),null,null);
         }
+        dialogueCard.setVisibility(mode==VOICE&&!legacyVoice?View.VISIBLE:View.GONE);
+        jarvis.setVisibility(taskMode?View.GONE:View.VISIBLE);
+        newThread.setVisibility(taskMode?View.VISIBLE:View.GONE);
+        paint(chatEntry,!taskMode?BLUE:SOFT,!taskMode?WHITE:BLUE,11);
+        paint(taskEntry,taskMode?BLUE:SOFT,taskMode?WHITE:BLUE,11);
+        chatEntry.setSelected(!taskMode);taskEntry.setSelected(taskMode);
         stage.setVisibility(showingCamera()?View.VISIBLE:View.GONE);
         scene.setVisibility(mode==PHOTO||mode==VOICE?View.VISIBLE:View.GONE);
         promptBar.setVisibility(mode==PHOTO||powerDetail?View.VISIBLE:View.GONE);

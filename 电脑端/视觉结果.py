@@ -81,6 +81,9 @@ class BluetoothComparison(QWidget):
         expected={r["编号"]:(r["问题"],r["参考答案"]) for r in questions}
         self.path=None;self.rows={}
         for path in sorted(folder.rglob("*-配对逐题.csv"),key=lambda p:p.name,reverse=True):
+            # 发布包或其他开发副本可含已签收的同名结果，不能跨项目归入当前记录。
+            if any((parent/".git").exists() or (parent/"手机端").is_dir() and (parent/"电脑端").is_dir()
+                   for parent in path.parents if parent!=folder and folder in parent.parents):continue
             try:
                 summary=load(path.with_name(path.name.replace("配对逐题","配对汇总")))
                 if len(summary)!=2 or {(r["链路"],r["策略"],r["题数"]) for r in summary}!={("蓝牙","A","50"),("蓝牙","D","50")}:continue

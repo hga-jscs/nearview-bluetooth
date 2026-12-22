@@ -62,6 +62,8 @@ def images(rows,sync=None):
            "编码毫秒":r.get("编码毫秒",""),"含准备首字毫秒":r.get("含准备首字毫秒",""),"帧型":" / ".join(r["帧型"]),"各帧字节":str(r["各帧字节"]),"采集微秒":str(stamps),
            "校正采集微秒":r.get("校正采集微秒",""),"对时轮次":r.get("对时轮次",""),
            "末帧至收齐毫秒":r.get("末帧采样至电脑收齐毫秒","") if r["标记"]=="现场" else ""}
+        for field in ("首尾差异","各帧变化分数","放大帧序号"):
+            d[field]=r.get(field,"")
         if sync:d["离线插值采集微秒"]=calibrated(sync,stamps) or ""
         details.append(d)
         if r["标记"]=="预热":continue

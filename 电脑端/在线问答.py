@@ -81,6 +81,10 @@ class CodexVision:
                 "按采集先后观察附图，最后一张是当前画面。用一句简短中文直接回答画面问题，"
                 "若只问数字或颜色，只给结果。看不清就说看不清。"
                 "相对末帧的毫秒与问题为"+json.dumps([[round((t-times[-1])/1000) for t in times],question],ensure_ascii=False))
+        yield from self._run(images,prompt)
+    def chat(self,text,style,funny=False):
+        yield from self._run([],style+"\n只作文字回答，不调用工具。用户说："+text)
+    def _run(self,images,prompt):
         env={k:v for k,v in os.environ.items() if k.upper() not in
              ("OPENAI_API_KEY","CODEX_API_KEY","NEARVIEW_API_KEY","NEARVIEW_API_BASE","NEARVIEW_API_MODEL","OPENAI_BASE_URL")}
         try:

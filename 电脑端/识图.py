@@ -52,8 +52,25 @@ class Vision:
                 if len(frames)>1:
                     stamps=jpeg.times
                     delta=[round((v-stamps[-1])/1000) for v in stamps]
+                    from .短暂变化 import asks_about_change,locate,overview
+                    meta=getattr(jpeg,"meta",{})
+                    if meta.get("标记")=="现场" and asks_about_change(question):
+                        index=locate(frames,meta)
+                        if index is not None:
+                            meta["放大帧序号"]=index+1
+                            layout=(f"下方小图从左到右按时间排列，相对最后一帧的时间为{delta}毫秒。"
+                                    f"上方大图是中途变化明显的第{index+1}帧。请看大图回答。")
+                            yield from self.model.ask([overview(frames,index)],layout+question,limit=36)
+                            return
                     question=f"各图相对最后一帧的采集时间（毫秒）为{delta}。"+question
                 yield from self.model.ask(frames,question,limit=36)
+
+    def chat(self,text,style,funny=False):
+        if not text.strip():raise ValueError("语音为空")
+        with self.lock:
+            self.warmup()
+            if self.closed:raise RuntimeError("已退出")
+            yield from self.model.chat(text,style,funny)
 
     def close(self):
         self.closed=True

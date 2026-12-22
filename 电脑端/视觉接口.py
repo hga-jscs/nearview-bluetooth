@@ -204,6 +204,13 @@ class ApiModel:
         payload={"model":self.config.model,"stream":True,"max_tokens":96,"temperature":0,
             "messages":[{"role":"system","content":instruction(question)},
                         {"role":"user","content":parts}]}
+        yield from self._stream(payload)
+
+    def chat(self,text,style,funny=False):
+        yield from self._stream({"model":self.config.model,"stream":True,"max_tokens":100 if funny else 240,
+            "temperature":.82 if funny else .42,"messages":[{"role":"system","content":style},{"role":"user","content":text}]})
+
+    def _stream(self,payload):
         if self.config.is_bailian and self.config.model.startswith(("qwen3.5-","qwen3.6-","qwen3-vl-plus")):
             payload["enable_thinking"]=False
         if self.config.model.lower().startswith(("deepseek-v4","deepseek-flash")):

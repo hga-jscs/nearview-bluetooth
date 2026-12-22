@@ -13,6 +13,8 @@ final class Link {
     static final int HELLO=1, PING=2, PONG=3, BEGIN=4, DATA=5, END=6, READY=7,
         TEXT=8, DONE=9, ERROR=10, RESULT=11, SPEAK=18, REPLY_AUDIO=19, AUDIO_LOADED=20,
         SYNC=21,SYNC_END=22,METER=23,PLAY_REPORT=24;
+    static final int PROGRESS=25,SENTENCE=26,SOUND=27,SOUND_END=28,TEXT_END=29,VOICE_END=30,MUTE=31,VOICE_PROFILE=32,DROP_SOUND=33,PLAN=34,ALERT=35;
+    static final int WARM_ROLE=36,ASK_FORM=37,FORM_ANSWER=38,DICTATE=39,DICTATE_END=40,FORM_DRAFT=41,FORM_CLOSED=42;
     static final byte[] EMPTY=new byte[0];
     static final int[] SIZES={10,40,80,160};
     final DataInputStream in;
@@ -62,8 +64,29 @@ final class Link {
     }
     // 只请求本轮回答，检测用编号 0。电脑不会接收任意待朗读文本。
     byte[] speech(boolean check) throws IOException {
-        int id=check?0:lastId;
-        send(SPEAK,id,0,EMPTY);
+        return receiveSpeech(check?0:lastId,EMPTY);
+    }
+    static String voicePrefs(String normal,String butler,int speed){
+        StringBuilder value=new StringBuilder();
+        if(!normal.isEmpty())value.append(",\"role\":\"").append(quote(normal)).append('"');
+        if(!butler.isEmpty())value.append(",\"butler\":\"").append(quote(butler)).append('"');
+        if(speed!=0)value.append(",\"speed\":").append(speed);
+        return value.length()==0?"{}":"{"+value.substring(1)+"}";
+    }
+    byte[] roleCheck(boolean butler,String preferences)throws IOException{
+        String check="{\"butler\":"+butler+",\"voicePrefs\":"+preferences+"}";
+        return receiveSpeech(0,check.getBytes(StandardCharsets.UTF_8));
+    }
+    void warmRole(boolean butler,String preferences)throws IOException{
+        String body="{\"butler\":"+butler+",\"voicePrefs\":"+preferences+"}";
+        send(WARM_ROLE,0,0,body.getBytes(StandardCharsets.UTF_8));
+        read(DONE,0,0);
+    }
+    byte[] photoSpeech(String preferences)throws IOException{
+        return receiveSpeech(lastId,("{\"voicePrefs\":"+preferences+"}").getBytes(StandardCharsets.UTF_8));
+    }
+    private byte[] receiveSpeech(int id,byte[] request)throws IOException{
+        send(SPEAK,id,0,request);
         String expected=read(READY,id,0);
         ByteArrayOutputStream data=new ByteArrayOutputStream();
         for(int i=0;;i++){

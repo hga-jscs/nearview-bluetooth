@@ -1,0 +1,149 @@
+{
+  "engine": "6d51ffceafbf240145619af4c92408a6e54b7924",
+  "files": [
+    {
+      "repo": "lj1995/GPT-SoVITS",
+      "rev": "8f8857563c040d542de108a2c18b0425abd6c9c5",
+      "name": "chinese-hubert-base/config.json",
+      "size": 1449,
+      "sha256": null,
+      "blob": "0bb839d4b0cd2ad41cb13c6500fd660800aaefdf"
+    },
+    {
+      "repo": "lj1995/GPT-SoVITS",
+      "rev": "8f8857563c040d542de108a2c18b0425abd6c9c5",
+      "name": "chinese-hubert-base/preprocessor_config.json",
+      "size": 212,
+      "sha256": null,
+      "blob": "409547bbb99588f69a603019a707505610fa38d3"
+    },
+    {
+      "repo": "lj1995/GPT-SoVITS",
+      "rev": "8f8857563c040d542de108a2c18b0425abd6c9c5",
+      "name": "chinese-hubert-base/pytorch_model.bin",
+      "size": 188811417,
+      "sha256": "24164f129c66499d1346e2aa55f183250c223161ec2770c0da3d3b08cf432d3c",
+      "blob": "a73dedefbc10383bc70e289fe0897d2157c6f66b"
+    },
+    {
+      "repo": "lj1995/GPT-SoVITS",
+      "rev": "8f8857563c040d542de108a2c18b0425abd6c9c5",
+      "name": "chinese-roberta-wwm-ext-large/config.json",
+      "size": 963,
+      "sha256": null,
+      "blob": "3ae58d7f0734373bb28d3b6b9d6858b34f600b4a"
+    },
+    {
+      "repo": "lj1995/GPT-SoVITS",
+      "rev": "8f8857563c040d542de108a2c18b0425abd6c9c5",
+      "name": "chinese-roberta-wwm-ext-large/pytorch_model.bin",
+      "size": 651225145,
+      "sha256": "e53a693acc59ace251d143d068096ae0d7b79e4b1b503fa84c9dcf576448c1d8",
+      "blob": "9d67762821a81a27af2c60d8094ad86cad6510c3"
+    },
+    {
+      "repo": "lj1995/GPT-SoVITS",
+      "rev": "8f8857563c040d542de108a2c18b0425abd6c9c5",
+      "name": "chinese-roberta-wwm-ext-large/tokenizer.json",
+      "size": 268962,
+      "sha256": null,
+      "blob": "9e77beb20869ea3b7850166fbc8cc7734662a017"
+    },
+    {
+      "repo": "UnlimitedBurst/GPT-SoVITS",
+      "rev": "48b739fe577b022c60f08da75aecfa52c7d367ac",
+      "name": "原神（已更新4.8）/九条裟罗/九条裟罗-e10.ckpt",
+      "size": 155312957,
+      "sha256": "66f0f2a0d16f5439d21fb123ea7d94295b0ccd9cc1682699fbd1e1af01bd0727",
+      "blob": "78a92e7f59d18a0a7218cf1de97fc5eeccdab365"
+    },
+    {
+      "repo": "UnlimitedBurst/GPT-SoVITS",
+      "rev": "48b739fe577b022c60f08da75aecfa52c7d367ac",
+      "name": "原神（已更新4.8）/九条裟罗/九条裟罗_e10_s120.pth",
+      "size": 85007266,
+      "sha256": "ccc13db033136a0a9d89775aeb065754774c4b55380ee9e49493403daabe603d",
+      "blob": "32f4cb579f1c1a5a47009bfe542a45027e5b58f8"
+    },
+    {
+      "repo": "UnlimitedBurst/GPT-SoVITS",
+      "rev": "48b739fe577b022c60f08da75aecfa52c7d367ac",
+      "name": "原神（已更新4.8）/九条裟罗/呼…胜败皆为常事，这一局是你技高一筹。.wav",
+      "size": 497068,
+      "sha256": null,
+      "blob": "4642f9f58228e8391119c42481e9468988d28c5b"
+    },
+    {
+      "repo": "UnlimitedBurst/GPT-SoVITS",
+      "rev": "48b739fe577b022c60f08da75aecfa52c7d367ac",
+      "name": "原神（已更新4.8）/奥兹/奥兹-e10.ckpt",
+      "size": 155312502,
+      "sha256": "9e5ed4d3391a2b87c36b429dc12065b3bcbb7d16b661a21d679faea4caefd157",
+      "blob": "f589eeed8b530b04c8f7cd1ab5c1af09c5a274ca"
+    },
+    {
+      "repo": "UnlimitedBurst/GPT-SoVITS",
+      "rev": "48b739fe577b022c60f08da75aecfa52c7d367ac",
+      "name": "原神（已更新4.8）/奥兹/奥兹_e10_s260.pth",
+      "size": 85007424,
+      "sha256": "bfe634ab1ce4854d7a52c5df54f727fc5ae46fa18afa7d87ca69337a1a854888",
+      "blob": "fb173e075fb9e7d837cd0dd5d6cc03f1c3d3be48"
+    },
+    {
+      "repo": "UnlimitedBurst/GPT-SoVITS",
+      "rev": "48b739fe577b022c60f08da75aecfa52c7d367ac",
+      "name": "原神（已更新4.8）/奥兹/无意冒犯，先生。只是想请您透露一些有关病患的信息。.wav",
+      "size": 461228,
+      "sha256": null,
+      "blob": "d1c78839fc99c74447ac6d5eeb371a33abe86f2e"
+    },
+    {
+      "repo": "UnlimitedBurst/GPT-SoVITS",
+      "rev": "48b739fe577b022c60f08da75aecfa52c7d367ac",
+      "name": "原神（已更新4.8）/戴因斯雷布/不，他们只是在那些遗迹守卫的遗骸里翻找着什么东西而已.wav",
+      "size": 532908,
+      "sha256": null,
+      "blob": "c404e6ea9258067db93ef6bc1264e18d2b4dc074"
+    },
+    {
+      "repo": "UnlimitedBurst/GPT-SoVITS",
+      "rev": "48b739fe577b022c60f08da75aecfa52c7d367ac",
+      "name": "原神（已更新4.8）/戴因斯雷布/戴因斯雷布-e10.ckpt",
+      "size": 155312957,
+      "sha256": "ed3f8db35fd7b2d7234fe3d3981827f99ecaafe30ed49c13ab216037cd384bf0",
+      "blob": "518c6b3c935f87b660b554d7c04ffe78022a0d77"
+    },
+    {
+      "repo": "UnlimitedBurst/GPT-SoVITS",
+      "rev": "48b739fe577b022c60f08da75aecfa52c7d367ac",
+      "name": "原神（已更新4.8）/戴因斯雷布/戴因斯雷布_e10_s150.pth",
+      "size": 85007943,
+      "sha256": "c215d2aa5438299384289a2da057d09d031d7fc9246ee5ff619363eb2fe15cb3",
+      "blob": "9201205bd1e2f51826cac758fb02cd03640347ba"
+    },
+    {
+      "repo": "UnlimitedBurst/GPT-SoVITS",
+      "rev": "48b739fe577b022c60f08da75aecfa52c7d367ac",
+      "name": "原神（已更新4.8）/派蒙/平静-好耶！《特尔克西的奇幻历险》出发咯！.wav",
+      "size": 360108,
+      "sha256": null,
+      "blob": "1e6f947cbf062bc5d2e16575bc63b61061eb84bb"
+    },
+    {
+      "repo": "UnlimitedBurst/GPT-SoVITS",
+      "rev": "48b739fe577b022c60f08da75aecfa52c7d367ac",
+      "name": "原神（已更新4.8）/派蒙/派蒙-e10.ckpt",
+      "size": 155312502,
+      "sha256": "020d326c85360a8cea676535a2d528a3334ff9d279d5089df9acfa925c844a11",
+      "blob": "d5c45bc08264b100080c6f94bc1b43a62e40a45e"
+    },
+    {
+      "repo": "UnlimitedBurst/GPT-SoVITS",
+      "rev": "48b739fe577b022c60f08da75aecfa52c7d367ac",
+      "name": "原神（已更新4.8）/派蒙/派蒙_e10_s19390.pth",
+      "size": 85007424,
+      "sha256": "4740437b4ae631a0032ff43efd72e1e7568fee5ee1ba99505cd5c2412d661a65",
+      "blob": "d976accdfcca1e8ea47d47a878ab995416ee8c4a"
+    }
+  ]
+}

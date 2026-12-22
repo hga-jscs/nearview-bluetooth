@@ -182,6 +182,12 @@ class Desk(QMainWindow):
         except ApiError:self.api_config=None
         from .自然朗读 import available as has_voice
         self.voice_speed=1. if has_voice() else None
+        from .语音交互 import Options
+        from .角色朗读 import Speaker,available
+        self.options=Options()
+        self.dialogue=None
+        self.uncertain_task=False
+        self.speaker=Speaker() if available() else None
         self.devices=[];self.closed=False;self.token=0;self.worker=None;self.conn=None
         self.lines=[];self.steps=0;self.last_mode=None;self.running="";self.ready=False
         self.setWindowTitle("近景助手  ·  离线工作台");self.setWindowIcon(icon("brand"))
@@ -196,6 +202,7 @@ class Desk(QMainWindow):
         head.addWidget(label("近景助手",23,INK,True));head.addWidget(label("离线工作台",14,MUTED))
         head.addStretch(1)
         self.state=label("");badge(self.state,"未连接","idle");head.addWidget(self.state);head.addSpacing(5)
+        head.addWidget(button("语音与任务",self.configure_dialogue,"light"))
         head.addWidget(button(" 视觉测试",self.review,"light","wave"))
         head.addWidget(button(" 数字卡",self.cards,"","card"))
         head.addWidget(button("数据审计",self.audit,"light"))
@@ -310,6 +317,24 @@ class Desk(QMainWindow):
         except OSError as e:self.note("蓝牙不可用，请检查系统蓝牙开关。"+str(e)[:100])
         self.link_button.setEnabled(bool(self.devices))
 
+    def configure_dialogue(self):
+        from .交互设置 import Preferences
+        if self.running:
+            self.note("请等本轮结束后再切换音色。");return
+        dialog=Preferences(self,self.options,self.worker is not None)
+        try:
+            if not dialog.exec():return
+            previous=self.options
+            self.options=dialog.options
+            if self.dialogue is not None:self.dialogue.options=self.options
+            summary="任务已启用" if self.options.tasks else "任务未启用"
+            self.note(summary+" · "+self.options.role+" · 贾维斯由"+self.options.butler+"代配")
+            if self.speaker:
+                changed_butler=self.options.butler!=previous.butler and self.options.role==previous.role
+                role=self.options.butler if changed_butler else self.options.role
+                self.speaker.warm(role,lambda value:self.push.emit(-1,"voice_warm",value) if not self.closed else None)
+        finally:dialog.deleteLater()
+
     def configure(self):
         if self.worker is not None:
             self.note("切换推理服务前请先断开手机。重新连接后，手机将显示新模式。");return
@@ -349,6 +374,9 @@ class Desk(QMainWindow):
         online=name!="本地模型"
         self.answer_title.setText(name+" 回答" if online else "本地回答")
         self.setWindowTitle("近景助手  ·  "+(name+" 工作台" if online else "离线工作台"))
+        if name=="Codex 任务":
+            self.privacy.setText("本地转写  /  Codex 任务    ·    操作审批在电脑完成")
+            return
         self.privacy.setText("蓝牙接收    /    画面和问题发往 "+name+"    ·    语音本机识别" if online else
                              "经典蓝牙  /  RFCOMM       本地推理  ·  现场照片和录音不落盘")
     def prepare(self):
@@ -368,7 +396,7 @@ class Desk(QMainWindow):
                     elapsed=time.perf_counter()-start
                     self.push.emit(-1,"probe",f"{api.model} 合成图测速    首字 {(first-start)*1000:.0f} ms    全文 {elapsed*1000:.0f} ms    不含蓝牙和语音识别")
                 else:
-                    if self.voice_speed:
+                    if self.voice_speed and not self.speaker:
                         try:
                             from .自然朗读 import warm as warm_voice
                             warm_voice()
@@ -427,16 +455,26 @@ class Desk(QMainWindow):
                     self.conn=conn
                     from .识图 import AnswerChoices
                     choices=AnswerChoices(self.vision,self.api_config)
+                    from .语音交互 import Dialogue
+                    dialogue=Dialogue(self.options,self.speaker)
+                    self.dialogue=dialogue
                     try:
                         serve(conn,self.folder,self.vision.ask,post,api=self.api,enhanced=enhanced,
-                              voice_speed=self.voice_speed,choices=choices)
-                    finally:choices.close()
+                              voice_speed=self.voice_speed,choices=choices,dialogue=dialogue)
+                    finally:
+                        if self.dialogue is dialogue:self.dialogue=None
+                        choices.close()
                 post("offline","手机已断开，可以重新连接。")
             except Exception as exc:
                 post("offline","连接未完成或已中断。请先在手机端点「等待电脑连接」，再重试。 "+str(exc)[:105])
         self.worker=threading.Thread(target=work,daemon=True);self.worker.start()
     def stop(self,why):
-        self.erase.stop();self.token+=1;self.worker=None;conn=self.conn;self.conn=None
+        if self.uncertain_task or (self.running=="voice" and self.dialogue and self.dialogue.tasks and self.dialogue.tasks.turn_id):
+            why="任务断开，结果未知。文件可能已写入，请先核对，系统不会自动重发。"
+        self.uncertain_task=False
+        self.erase.stop();self.token+=1;self.worker=None;self.running="";conn=self.conn;self.conn=None
+        if self.dialogue and self.dialogue.tasks:self.dialogue.tasks.interrupt()
+        self.dialogue=None
         if conn:
             try:conn.shutdown(socket.SHUT_RDWR)
             except OSError:pass
@@ -458,6 +496,14 @@ class Desk(QMainWindow):
         self.mode.setText("拍照或语音");self.detail.setText("等待提问")
     def event_inbox(self,ticket,name,data):
         if self.closed or ticket not in (-1,self.token):return
+        if name=="decision":
+            from .交互设置 import decide
+            decide(self,data);return
+        if name=="voice_warm":
+            if not self.running:self.note(data)
+            return
+        if name=="progress":
+            self.note(data);return
         if name in ("warm","probe","oops"):
             self.settings.setEnabled(True)
             self.ready=name!="oops"
@@ -476,9 +522,11 @@ class Desk(QMainWindow):
         elif name=="route":self.show_route(data)
         elif name=="device":
             self.lines.clear();self.draw_rows();self.last_mode=None;self.running=""
+            if data.get("dialogue") and self.speaker:
+                self.speaker.warm(self.options.role,lambda note:self.push.emit(ticket,"voice_warm",note) if not self.closed else None)
             self.metrics(None,None,None);self.bar.setValue(0);self.activity.setText("已连接")
             self.link_button.setText(" 断开手机");badge(self.state,"蓝牙已连接","ok")
-            self.viewer.reset("等待画面","在手机端打开相机，拍照提问或按住说话")
+            self.viewer.reset("等待提问","点手机「语音交互」可直接说话，附画面时再开相机" if data.get("dialogue") else "在手机端打开相机，拍照提问或按住说话")
             voice="手机离线朗读" if data.get("tts") else ("电脑离线朗读 · 蓝牙回传" if data.get("replyAudio") else "文字回答")
             if data.get("voiceChoice"):
                 voice="手机离线 / 电脑朗读可选" if data.get("replyAudio") else "手机离线朗读"
@@ -495,7 +543,7 @@ class Desk(QMainWindow):
             self.note(f'第 {data["pair"]} 组  ·  '+("多帧问答" if data["load"] else "持续取景")+"  ·  "+(f'{data["平均瓦"]:.3f} W' if "平均瓦" in data else data["状态"]))
         elif name=="reply_audio":
             if data["手机已装载"]:
-                self.note(("静音检测通过" if data["静音检测"] else "离线朗读")+f'    ·    手机已装载 {data["音频字节"]/32000:.2f} 秒音频')
+                self.note(("静音检测通过" if data["静音检测"] else "离线朗读")+f'    ·    {data["音色"]}    ·    手机已装载 {data["音频字节"]/32000:.2f} 秒音频')
             else:self.note("朗读未就绪，保留文字回答。")
         elif name=="compression":
             self.erase.stop()
@@ -533,12 +581,17 @@ class Desk(QMainWindow):
         elif name=="photo":
             self.erase.stop()
             if not self.running:self.mode.setText("拍照提问")
-            jpeg,question=data;self.viewer.photo(jpeg);self.question.setPlainText(question)
-            self.answer.clear();self.detail.setText("正在推理");self.metrics(None,None,getattr(jpeg,"sent_size",len(jpeg)))
+            jpeg,question=data
+            if jpeg is None:self.viewer.reset("纯语音","此轮未附画面")
+            else:self.viewer.photo(jpeg)
+            self.question.setPlainText(question)
+            self.answer.clear();self.detail.setText("正在推理");self.metrics(None,None,getattr(jpeg,"sent_size",len(jpeg)) if jpeg is not None else 0)
         elif name=="text":
             self.answer.insertPlainText(data);self.answer.ensureCursorVisible();self.detail.setText("生成中")
         elif name in ("result","mixed"):
             both=name=="mixed"
+            # 被动断线时后台会先释放任务会话，保留最后一轮的中断状态直到 offline。
+            self.uncertain_task=both and data.get("语音入口")=="task" and data.get("结果")=="中断"
             mode=data["模式"] if both else ("bulk" if data["类别"]=="数据" else "photo")
             title,limit={"transport":("调度对照",80),"window":("窗口对照",20),"paired":("配对回放",100),"voice":("语音提问",1),
                          "bulk":("蓝牙测速",20),"photo":("拍照提问",1)}[mode]
@@ -563,12 +616,18 @@ class Desk(QMainWindow):
             if "帧型" in data:
                 strategy=(data["策略"]+" · " if both else "")+data["帧型"]
                 self.detail.setText(data["压缩方式"]+" · "+data["帧型"])
+            if data.get("语音入口"):
+                title={"chat":"普通语音","jarvis":"贾维斯","task":"Codex 任务"}[data["语音入口"]]
+                if state=="通过" and data.get("配音结果") in ("合成失败","超时","未安装","无可朗读正文"):
+                    state="仅文字";self.detail.setText("配音 · "+data["配音结果"])
+                elif data.get("配音结果")=="已传输":
+                    self.detail.setText(f'{data["角色音色"]} · {data["正文句数"]} 句正文已传输')
             self.lines.append((str(data["请求" if both else "请求编号"]),title,strategy,
                                self.size(total),self.ms(r),self.ms(f),state))
             self.draw_rows();self.running=""
             if mode=="voice" and data.get("语音识别"):
                 cost=data.get("精听毫秒","")
-                self.mode.setText(f'语音提问   /   {data["语音识别"]}'+(f'   ·   {self.ms(cost)}' if cost!="" else ""))
+                self.mode.setText(f'{title}   /   {data["语音识别"]}'+(f'   ·   {self.ms(cost)}' if cost!="" else ""))
             if mode in ("photo","voice"):self.erase.start(120000)
             if mode=="transport" and self.steps==limit:self.viewer.reset("调度对照结束","详细记录已保存到电脑")
             if mode=="window" and self.steps==limit:
@@ -587,7 +646,9 @@ class Desk(QMainWindow):
             ("测试载荷" if bulk else "图像大小",self.size(n))]):
             k.setText(title);lab.setText(value)
     def closeEvent(self,event):
-        self.closed=True;self.stop("已退出");self.vision.close();event.accept()
+        self.closed=True;self.stop("已退出")
+        if self.speaker:self.speaker.close()
+        self.vision.close();event.accept()
 
 def startup(desk,warmup):
     from .视觉接口 import ApiError,saved_api

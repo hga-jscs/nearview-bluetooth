@@ -4,6 +4,7 @@ from enum import IntEnum
 import csv
 import hashlib
 import json
+import re
 import statistics
 import struct
 import time
@@ -38,6 +39,24 @@ class Kind(IntEnum):
     SYNC=21
     SYNC_END=22
     METER=23
+    PROGRESS=25
+    SENTENCE=26
+    SOUND=27
+    SOUND_END=28
+    TEXT_END=29
+    VOICE_END=30
+    MUTE=31
+    VOICE_PROFILE=32
+    DROP_SOUND=33
+    PLAN=34
+    ALERT=35
+    WARM_ROLE=36
+    ASK_FORM=37
+    FORM_ANSWER=38
+    DICTATE=39
+    DICTATE_END=40
+    FORM_DRAFT=41
+    FORM_CLOSED=42
 
 
 def read_exact(conn, count):
@@ -176,11 +195,25 @@ class Recorder:
                               middle("含确认有效速率kbps"),middle("手机往返毫秒")))
 
 
-def send_speech(conn,report,req,answer,event):
+def send_speech(conn,report,req,answer,event,*,role_check=None):
     """请求 0 为固定短句的静音检测。其余只能朗读刚刚完成的现场回答。"""
     from .离线朗读 import synthesize
     started=clock_us()
-    if report.voice_speed is not None:
+    speed=report.voice_speed
+    if role_check is not None:
+        voice,role,speed=role_check
+        engine="GPT-SoVITS · "+role
+        try:
+            from .语音交互 import speakable
+            line=speakable(answer) if req else "角色朗读已就绪。"
+            # 静态装载最多 30 秒，长答复保留屏幕全文，绝不合成手机提供的任意文本。
+            if len(line)>90:line=line[:80]+"。更多内容请看屏幕。"
+            pcm=voice(role,line,speed) if line and re.search(r"\w",line) else b""
+            if not pcm or len(pcm)>32000*30 or len(pcm)%2:pcm=b""
+        except Exception as exc:
+            event("progress","角色合成失败（"+type(exc).__name__+"），已保留文字。")
+            pcm=b""
+    elif report.voice_speed is not None:
         from .自然朗读 import voice
         pcm,engine=voice(answer,report.voice_speed)
     else:pcm,engine=synthesize(answer),"系统音色"
@@ -201,14 +234,14 @@ def send_speech(conn,report,req,answer,event):
         data=b""
     if (kind,r,data)!=(Kind.AUDIO_LOADED,req,b"") or seq not in (0,1) or (seq and not pcm):
         raise ValueError("手机音频确认无效")
-    result={"手机请求至播放调用毫秒":play,"音色":engine,"语速":report.voice_speed,"请求":req,"静音检测":req==0,"音频字节":len(pcm),"合成毫秒":milliseconds(ready-started),
+    result={"手机请求至播放调用毫秒":play,"音色":engine,"语速":speed,"请求":req,"静音检测":req==0,"音频字节":len(pcm),"合成毫秒":milliseconds(ready-started),
             "发送至手机装载确认毫秒":milliseconds(clock_us()-ready),"手机已装载":bool(seq)}
     with (report.folder/(report.batch+"-朗读.jsonl")).open("a",encoding="utf8") as f:
         f.write(json.dumps(result,ensure_ascii=False)+"\n")
     event("reply_audio",result)
 
 
-def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed=None,choices=None):
+def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed=None,choices=None,dialogue=None):
     """单连接顺序处理。仅记录设备版本和测量值，提问与图片不写入日志。"""
     report=Recorder(folder)
     report.voice_speed=voice_speed
@@ -233,6 +266,18 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
             info["手机选择模型"]=True
         elif isinstance(api,ApiConfig):
             raise ValueError("请更新手机以支持 API 确认")
+        if switchable and hello.get("dialogue")==1 and dialogue is not None:
+            settings.update(dialogue.offer())
+            if hello.get("voiceControl")==1 and settings["segments"]:
+                settings["voiceControl"]=info["voiceControl"]=1
+                if hello.get("roleTools")==1:
+                    settings["roleTools"]=info["roleTools"]=1
+                    settings["replyAudio"]=info["replyAudio"]=1
+            if hello.get("phoneInput")==1 and settings.get("tasks"):
+                settings["phoneInput"]=info["phoneInput"]=1
+            info["dialogue"]=1
+            report.dialogue=dialogue
+            if dialogue.task_error:event("progress",dialogue.task_error)
         selectable=hello.get("voiceChoice")==1
         if selectable:info["voiceChoice"]=1
         if (selectable or not info["tts"]) and type(hello.get("replyAudio")) is int and hello["replyAudio"]==1:
@@ -270,7 +315,7 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
                 {"推理方式":info["推理方式"],"模型":api.model,"批量回放":api.allow_batch},ensure_ascii=False,indent=2),encoding="utf8")
         send(conn,Kind.READY,data=greeting)
         event("device",info)
-        if voice_speed is not None and settings.get("replyAudio"):
+        if voice_speed is not None and settings.get("replyAudio") and not settings.get("roleTools"):
             from .自然朗读 import warm_in_background
             warm_in_background()
         reply=""
@@ -288,10 +333,33 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
                     if value:event("power",value)
                     send(conn,Kind.DONE)
                     continue
+            if kind==Kind.WARM_ROLE and settings.get("roleTools") and not (req or seq):
+                args=metadata(data)
+                if set(args)!={"butler","voicePrefs"} or type(args["butler"]) is not bool:
+                    raise ValueError("预热选项无效")
+                options=dialogue.preferences(args)
+                role=options.butler if args["butler"] else options.role
+                if hasattr(dialogue.voice,"warm"):
+                    dialogue.voice.warm(role,lambda note:event("voice_warm",note))
+                send(conn,Kind.DONE)
+                continue
             if kind==Kind.SPEAK:
-                if "replyAudio" not in settings or seq or data or (req and (req!=previous or not reply)):
+                if data and not (req or seq) and settings.get("voiceControl")==1:
+                    test=metadata(data)
+                    if set(test)!={"butler","voicePrefs"} or type(test["butler"]) is not bool:
+                        raise ValueError("角色检测参数无效")
+                    options=dialogue.preferences(test)
+                    role=options.butler if test["butler"] else options.role
+                    send_speech(conn,report,0,"",event,role_check=(dialogue.voice,role,options.speed))
+                elif data and req and req==previous and reply and not seq and settings.get("roleTools"):
+                    args=metadata(data)
+                    if set(args)!={"voicePrefs"}:raise ValueError("拍照朗读选项无效")
+                    options=dialogue.preferences(args)
+                    send_speech(conn,report,req,reply,event,role_check=(dialogue.voice,options.role,options.speed))
+                elif "replyAudio" not in settings or seq or data or (req and (req!=previous or not reply)):
                     raise ValueError("朗读请求无效")
-                send_speech(conn,report,req,reply if req else "离线朗读已就绪。",event)
+                else:
+                    send_speech(conn,report,req,reply if req else "离线朗读已就绪。",event)
                 reply=""
                 continue
             reply=""
@@ -308,7 +376,16 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
                 trial.receive_frame(conn,req,meta,len(data),notify)
                 continue
             current_ask=ask
-            if switchable and meta.get("kind") in ("image","mixed"):
+            enhanced_voice=meta.get("dialogue")==1
+            if enhanced_voice:
+                if not info.get("dialogue") or meta.get("kind")!="mixed":raise ValueError("未协商语音交互")
+                if "voicePrefs" in meta and not settings.get("voiceControl"):raise ValueError("未协商角色设置")
+                dialogue.validate(meta)
+                meta["phoneInput"]=bool(settings.get("phoneInput") and meta["entry"]=="task")
+            if enhanced_voice and meta["entry"]=="task":
+                report.route="Codex 任务";current_ask=None
+                event("route",report.route)
+            elif switchable and meta.get("kind") in ("image","mixed"):
                 live=meta["kind"]=="image" or meta.get("mode")=="voice"
                 report.route,current_ask=choices.select(meta,live)
                 event("route",report.route)
@@ -318,7 +395,7 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
                     raise ValueError("在线模式不允许批量回放，请切换本地模型")
                 from .混合传输 import exchange
                 reply=exchange(conn,report,req,meta,current_ask,event,start,info,enhanced=enhanced)
-                if "replyAudio" not in settings:reply=""
+                if enhanced_voice or "replyAudio" not in settings:reply=""
                 continue
             task,size,rep=validate_begin(meta,report.max_image)
             stage="蓝牙接收"
@@ -425,5 +502,6 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
         if not isinstance(error,EOFError):
             raise
     finally:
+        if dialogue is not None:dialogue.close()
         if report.images is not None:report.images.clear()
     return report

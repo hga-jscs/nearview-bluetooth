@@ -26,6 +26,15 @@ public final class MainActivity extends MobileLayout {
     private CameraBuffer camera;
     private TextToSpeech tts;
     private boolean preview,active,busy,compressionReady,seriesReady;
+    private boolean taskAllowed,taskConfirmed,sendFresh,segments,taskWrite,taskSearch,voiceControl;
+    private boolean roleTools,phoneInput;
+    private TaskQuestions questions;
+    private void dismissQuestions(){
+        if(questions!=null){questions.dismiss();questions=null;}
+    }
+    private int warmGeneration;
+    private String normalRole="",butlerRole="";
+    private volatile SegmentPlayer stream;
     private boolean onlineConsent,chooseModel,manualModel;
     private int service,availableModels=1;
     private String apiName="";
@@ -107,12 +116,39 @@ public final class MainActivity extends MobileLayout {
         windows.setOnClickListener(v->submit("window"));
         transport.setOnClickListener(v->submit("transport"));
         pairedRun.setOnClickListener(v->{if(!online)submit("paired");});
+        chatEntry.setOnClickListener(v->chooseEntry(false));
+        taskEntry.setOnClickListener(v->chooseEntry(true));
+        newThread.setOnClickListener(v->{
+            if(busy)return;
+            sendFresh=true;stopSpeech();answer.setText("下一次提问将开启新会话。");
+            step.setVisibility(View.GONE);plan.setVisibility(View.GONE);refresh();
+        });
+        attach.setOnCheckedChangeListener((v,on)->{
+            if(!on&&preview&&mode==VOICE)stopCamera();
+            if(on&&mode==VOICE&&jarvis.isChecked()&&!taskMode)jarvis.setChecked(false);
+            if(active&&mode==VOICE&&!busy)info.setText(on?"打开相机后按住说话，转向目标后稍作停留。":"仅发送语音，按住说话，松开发送。");
+            layoutMode();refresh();
+        });
+        jarvis.setOnCheckedChangeListener((v,on)->{
+            if(on)attach.setChecked(false);
+            warmVoice(on);
+            stopSpeech();refresh();
+        });
+        readSegments.setOnCheckedChangeListener((v,on)->{
+            if(on)warmVoice(!taskMode&&jarvis.isChecked());
+            if(!on){
+                Mixed.Feed f=current;if(f!=null&&f.dialogue)f.mute();
+                stopSpeech();
+            }
+            refresh();
+        });
         hold.setOnTouchListener(this::talk);
         hold.setOnClickListener(v->{
             if(!busy)submit("voice");else releaseVoice(false);
         });
         cancel.setOnClickListener(v->{
-            stop=true;Mixed.Feed f=current;if(f!=null)f.cancel();
+            dismissQuestions();
+            stop=true;stopSpeech();Mixed.Feed f=current;if(f!=null)f.cancel();
             focus.reset();cancel.setEnabled(false);
             if(task.equals("power"))powerInfo.setText("当前请求结束后停止。");
             else if(mode==LAB)labInfo.setText("正在停止…");else info.setText("正在取消…");
@@ -123,6 +159,17 @@ public final class MainActivity extends MobileLayout {
             voiceOptions();
         });
         checkVoice.setOnClickListener(v->{if(viaComputer())submit("checkVoice");else checkLocal();});
+        rememberVoice(normalVoice,"normalVoice");
+        rememberVoice(butlerVoice,"butlerVoice");
+        rememberVoice(roleSpeed,"roleSpeed");
+        checkRole.setOnClickListener(v->{
+            if(!voiceControl||busy)return;
+            new android.app.AlertDialog.Builder(this).setTitle("选择静音检测的声音")
+                .setItems(new String[]{"问答与任务  ·  "+normalVoice.getSelectedItem(),
+                        "贾维斯代配  ·  "+butlerVoice.getSelectedItem()},
+                        (d,i)->{if(voiceControl&&!busy)submit(i==0?"checkRole":"checkButler");})
+                .setNegativeButton("取消",null).show();
+        });
         initVoice();voiceOptions();layoutMode();refresh();
         new Thread(this::saveVersion,"DeviceVersion").start();
     }
@@ -159,6 +206,45 @@ public final class MainActivity extends MobileLayout {
             }));
         }catch(RuntimeException ignored){voiceOptions();}
     }
+    // 仅保存音色选项。联网确认、任务授权、取景和实际播放开关均不跨连接恢复。
+    private void rememberVoice(Spinner spinner,String key){
+        android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+        int index=prefs.getInt(key,0);
+        spinner.setSelection(index>=0&&index<spinner.getCount()?index:0);
+        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onNothingSelected(AdapterView<?> view){}
+            public void onItemSelected(AdapterView<?> view,View row,int position,long id){
+                if(prefs.getInt(key,0)==position)return;
+                prefs.edit().putInt(key,position).apply();
+                roleResult.setVisibility(View.GONE);
+                if(spinner!=roleSpeed)warmVoice(spinner==butlerVoice);
+                voiceOptions();
+                refresh();
+            }
+        });
+    }
+    private String selectedVoice(Spinner spinner){
+        return voiceControl&&spinner.getSelectedItemPosition()>0?spinner.getSelectedItem().toString():"";
+    }
+    private String rolePreferences(){
+        int index=roleSpeed.getSelectedItemPosition();
+        return Link.voicePrefs(selectedVoice(normalVoice),selectedVoice(butlerVoice),index>0?70+index*5:0);
+    }
+    private void warmVoice(boolean butler){
+        final Session owner=session;
+        if(!active||owner==null||!roleTools||busy)return;
+        final int generation=++warmGeneration;
+        main.postDelayed(()->{
+            if(session!=owner||generation!=warmGeneration||busy||!roleTools)return;
+            Job warm=new Job("warm",null,"",null,0,0);
+            warm.rolePrefs=rolePreferences();warm.warmButler=butler;
+            owner.jobs.offer(warm);
+        },400);
+    }
+    private String effectiveVoice(boolean butler){
+        String selected=selectedVoice(butler?butlerVoice:normalVoice);
+        return selected.isEmpty()?(butler?butlerRole:normalRole):selected;
+    }
     private boolean viaComputer(){return voiceMode.getSelectedItemPosition()==1;}
     private void voiceOptions(){
         boolean remote=viaComputer(),usable=!remote||computerVoice;
@@ -166,7 +252,7 @@ public final class MainActivity extends MobileLayout {
         speak.setEnabled(usable);
         checkVoice.setVisibility(View.VISIBLE);
         enable(checkVoice,usable&&!busy);
-        String path=remote?(naturalVoice?"电脑 MeloTTS · 蓝牙回传":"电脑系统音色 · 蓝牙回传"):
+        String path=remote?(roleTools?"电脑角色 · "+effectiveVoice(false):naturalVoice?"电脑 MeloTTS · 蓝牙回传":"电脑系统音色 · 蓝牙回传"):
                 ttsReady?"手机系统中文音色 · 无需回传音频":"手机内置音库 · 无需回传音频";
         voiceState.setText(usable?path+(readEnabled?" · 使用媒体音量":" · 朗读已关闭"):
                 active?"电脑没有可用音色，可切换为手机离线。":"连接电脑后可用拟人朗读。");
@@ -233,6 +319,7 @@ public final class MainActivity extends MobileLayout {
     }
     private void stopSpeech(){
         speechGeneration++;
+        SegmentPlayer old=stream;stream=null;if(old!=null)old.shutdown();
         if(tts!=null)try{tts.stop();}catch(RuntimeException ignored){}
         if(playing!=null){playing.release();playing=null;}
     }
@@ -269,6 +356,18 @@ public final class MainActivity extends MobileLayout {
     }
 
     private void enable(View v,boolean enabled){v.setEnabled(enabled);v.setAlpha(enabled?1f:.49f);}
+    private void chooseEntry(boolean tasks){
+        if(busy||legacyVoice)return;
+        if(taskMode!=tasks){
+            taskMode=tasks;
+            warmVoice(!tasks&&jarvis.isChecked());
+            attach.setChecked(false);
+            if(preview)stopCamera();
+            stopSpeech();answer.setText("等待提问");step.setVisibility(View.GONE);plan.setVisibility(View.GONE);
+            info.setText("按住说话，松开发送，上滑取消。");
+        }
+        layoutMode();refresh();
+    }
     private int lastQuestion=PHOTO;
     private boolean showLink;
     private void navigate(int destination,boolean measurement){
@@ -279,11 +378,13 @@ public final class MainActivity extends MobileLayout {
         if(keyboard!=null)keyboard.hideSoftInputFromWindow(question.getWindowToken(),0);
         if(destination==PHOTO||destination==VOICE)lastQuestion=destination;
         if(preview&&(destination==SETTINGS||destination==LAB||powerDetail))stopCamera();
+        stopSpeech();step.setVisibility(View.GONE);plan.setVisibility(View.GONE);
+        if(destination==VOICE&&!legacyVoice&&!attach.isChecked()&&preview)stopCamera();
         mode=destination;
         powerDetail=destination==LAB&&measurement;
         showLink=false;
         if(powerDetail)powerInfo.setText("");
-        if(mode==VOICE)info.setText(preview?"按住说话，松开发送，上滑取消。":"打开相机后按住说话，松开发送，上滑取消。");
+        if(mode==VOICE)info.setText(!active?"请先连接电脑。":(preview||dialogue&&!attach.isChecked())?"按住说话，松开发送，上滑取消。":"打开相机后按住说话，松开发送，上滑取消。");
         if(mode==PHOTO)info.setText(preview?"对准目标，等相机对焦后提问。":"打开相机，输入问题或选择常用问法。");
         layoutMode();refresh();page.scrollTo(0,0);
     }
@@ -299,6 +400,27 @@ public final class MainActivity extends MobileLayout {
     private boolean modelUsable(){return (availableModels&(1<<service))!=0;}
     private void refresh(){
         boolean ready=active&&!busy;
+        boolean live=dialogue&&mode==VOICE;
+        boolean tasks=live&&taskMode;
+        for(Spinner option:new Spinner[]{normalVoice,butlerVoice,roleSpeed})
+            enable(option,!busy&&(!active||voiceControl));
+        roleNote.setText(!active?"可先选择音色，连接新版电脑后生效。":
+                !dialogue?"请更新电脑端以使用角色朗读。":
+                !segments?"电脑尚未安装角色语音，仍可使用文字回答。":
+                !voiceControl?"请在电脑「语音与任务」中选择音色。":
+                "在「语音交互」打开朗读。静音检测只合成固定短句，不会外放。");
+        enable(checkRole,ready&&voiceControl);
+        if(mode==VOICE&&!legacyVoice){
+            enable(chatEntry,!busy);enable(taskEntry,!busy);
+            enable(jarvis,ready);enable(attach,ready);enable(newThread,ready&&taskAllowed);
+            enable(readSegments,segments&&(!busy||readSegments.isChecked()));
+            String playback=segments?" · "+effectiveVoice(jarvis.isChecked()&&!tasks):" · 角色语音未安装";
+            String notice=tasks?(taskAllowed?
+                (sendFresh?"下一轮新建会话":"沿用本次连接的会话")+(taskWrite?" · 工作区可写":" · 只读")+(taskSearch?" · 联网搜索":""):
+                "请在电脑「语音与任务」中启用 Codex 后重连"):
+                (jarvis.isChecked()?"娱乐对话 · 不执行任务":"普通问答 · 可用“贾维斯”开头接梗");
+            taskHint.setText(active?notice+playback:taskMode?"连接已启用任务的电脑后可用。":"连接电脑即可说话，默认不取景。");
+        }
         online=active&&service!=0;
         modelMode.setEnabled(!busy&&(!active||chooseModel));
         String explanation=service==0?"画面和录音留在手机与电脑之间。":
@@ -321,10 +443,14 @@ public final class MainActivity extends MobileLayout {
         paint(wait,session==null?BLUE:SOFT,session==null?WHITE:BLUE,11);
         for(Button tab:tabs)tab.setEnabled(!busy);
         answerType.setText(!active?"模型回答":online?serviceName()+" 在线回答":"本地回答");
-        route.setVisibility(mode==SETTINGS||online?View.VISIBLE:View.GONE);
+        if(tasks)answerType.setText("Codex 任务");
+        else if(live&&jarvis.isChecked())answerType.setText("贾维斯"+(segments?" · "+effectiveVoice(true):""));
+        route.setVisibility(mode==SETTINGS||online||tasks?View.VISIBLE:View.GONE);
         route.setText(mode==SETTINGS||!online?"手机通过蓝牙连接电脑  ·  离开前台将断开":
                 modelUsable()?"画面和问题发给 "+serviceName()+" · 语音本机识别":serviceName()+" 未配置 · 请查看设置");
 
+        if(tasks)route.setText("电脑本地转写 · 任务发给 Codex · 审批在电脑完成");
+        else if(live&&online)route.setText("问题文字"+(attach.isChecked()?"和画面":"")+"将发给 "+serviceName());
         enable(bench,ready);enable(transport,ready);enable(pairedRun,ready&&!online);
         enable(compression,ready&&compressionReady);enable(windows,ready&&compressionReady);
         enable(power,!busy&&!online&&(!active||seriesReady));
@@ -352,8 +478,8 @@ public final class MainActivity extends MobileLayout {
         availability.setText(seriesReady?"电脑端仅支持 2 至 4 帧，请更新电脑端。":"电脑端只支持单帧，本次连接使用 640 px 原图。");
         enable(ask,ready&&preview);enable(checkVoice,!busy&&(!viaComputer()||computerVoice));
         voiceMode.setEnabled(!busy);
-        enable(hold,active&&preview&&(!busy||task.equals("voice")));
-        cancel.setVisibility(busy&&!task.equals("photo")&&!task.equals("checkVoice")?View.VISIBLE:View.GONE);
+        enable(hold,active&&(preview||live&&!attach.isChecked())&&(!tasks||taskAllowed)&&(!busy||task.equals("voice")));
+        cancel.setVisibility(busy&&!task.equals("photo")&&!task.startsWith("check")?View.VISIBLE:View.GONE);
         cancel.setEnabled(!stop);question.setEnabled(!busy);presets.setEnabled(!busy);
         policy.setEnabled(!busy);window.setEnabled(!busy);
         capture.setEnabled(!busy);capture.setText(preview?"关闭":"打开相机");
@@ -415,11 +541,22 @@ public final class MainActivity extends MobileLayout {
         preview=false;camera.stop();sent.setVisibility(View.GONE);view.setVisibility(View.GONE);refresh();
     }
     private void close(String message){
+        dismissQuestions();
         Session prev=session;session=null;
+        boolean currentTaskInFlight=current!=null&&current.entry.equals("task")&&current.release>=0;
         stop=true;if(current!=null)current.cancel();current=null;focus.reset();
         if(powerDetail)powerInfo.setText(busy?"已断开，测量停止。":"请重新连接电脑。");
-        if(busy&&(mode==PHOTO||mode==VOICE))info.setText("传输已停止，请重新连接。");
+        boolean uncertain=busy&&currentTaskInFlight;
+        if(uncertain){
+            answer.setText("任务连接中断，结果未知。文件可能已经写入，请到电脑核对后再决定是否重试。");
+            message="Codex 任务结果未知，未自动重发。";
+        }
+        if(busy&&(mode==PHOTO||mode==VOICE))info.setText(uncertain?"未自动重发，重连后将新建会话。":"传输已停止，请重新连接。");
         if(prev!=null){prev.reference=null;prev.shutdown();}
+        dialogue=legacyVoice=taskMode=taskAllowed=taskConfirmed=segments=sendFresh=voiceControl=roleTools=phoneInput=false;
+        roleResult.setVisibility(View.GONE);
+        if(preview&&mode==VOICE)stopCamera();
+        attach.setChecked(false);jarvis.setChecked(false);readSegments.setChecked(false);layoutMode();step.setVisibility(View.GONE);plan.setVisibility(View.GONE);
         seriesReady=onlineConsent=compressionReady=showLink=false;camera.reset();updateCamera();
         active=busy=false;online=false;progress.setProgress(0);labInfo.setText("连接电脑后选择实验。");
         computerVoice=naturalVoice=chooseModel=false;frameLimit=10;peerVideo=3;
@@ -440,6 +577,8 @@ public final class MainActivity extends MobileLayout {
         final Bitmap image;
         final Mixed.Feed feed;
         final int window;
+        String rolePrefs,photoPrefs;
+        boolean warmButler;
         int method,number,gap,adjust,trial,route=-1;
         long press;
         List<FrameSeries.Shot<Bitmap>> shots;
@@ -471,8 +610,13 @@ public final class MainActivity extends MobileLayout {
         Mixed.Feed f=current;
         if(f==null||!task.equals("voice")||f.release>=0)return;
         if(aborted){f.cancel();hold.setText("已取消");}
-        else{f.release();hold.setText("正在识别…");info.setText("已松手，等待模型回答。");}
+        else{f.release();showSending(f);}
         paint(hold,SOFT,BLUE,12);focus.reset();
+    }
+    private void showSending(Mixed.Feed f){
+        if(current!=f||f.cancelled)return;
+        hold.setText("正在识别…");paint(hold,SOFT,BLUE,12);focus.reset();
+        info.setText(f.dialogue&&f.picture?"正在整理说话期间的画面…":"录音结束，等待电脑回答。");
     }
     private static byte[] encode(Bitmap b)throws IOException{
         ByteArrayOutputStream data=new ByteArrayOutputStream();
@@ -512,15 +656,27 @@ public final class MainActivity extends MobileLayout {
         boolean measure=kind.equals("power");
         boolean voice=kind.equals("voice"),photo=kind.equals("photo")||measure;
         if(measure&&(!powerDetail||!preview||online||!seriesReady))return;
-        if((photo||voice)&&seriesReady&&frameCount()>frameLimit){
+        boolean live=voice&&dialogue, tasks=live&&taskMode, picture=photo||(voice&&(!live||attach.isChecked()));
+        boolean roleTest=kind.equals("checkRole")||kind.equals("checkButler");
+        if(roleTest&&!voiceControl)return;
+        if(tasks&&!taskAllowed){info.setText("请在工作台启用任务后重连");return;}
+        if(tasks&&!taskConfirmed){
+            new android.app.AlertDialog.Builder(this).setTitle("确认使用 Codex 任务")
+                .setMessage("录音在电脑转写。本次连接的任务文字及主动勾选的画面会发给 Codex，消耗已登录账号的额度。当前工作目录"
+                    +(taskWrite?"可写":"只读")+(taskSearch?"，可联网搜索。":"，已关闭网页搜索。")
+                    +"需要审批时请在电脑确认。停止不会撤销已经执行的操作。确认后请重新按住说话。")
+                .setPositiveButton("同意本次连接",(d,i)->{if(session==s&&taskMode)taskConfirmed=true;})
+                .setNegativeButton("取消",null).show();return;
+        }
+        if(!live&&(photo||voice)&&seriesReady&&frameCount()>frameLimit){
             cameraMessage("电脑端需要更新，或在设置中选择 2 至 4 帧。");return;
         }
-        if(!measure&&(photo||voice)&&videoUnavailable()){
+        if(!live&&!measure&&(photo||voice)&&videoUnavailable()){
             cameraMessage("所选视频编码不可用，请在设置中更换分辨率或压缩方式。");return;
         }
         if(measure&&!PowerMeter.onBattery(this)){powerInfo.setText("请先拔掉充电线。");return;}
-        if((voice||photo)&&!modelUsable()){cameraMessage(modelNote.getText().toString());return;}
-        if((voice||photo)&&online&&!onlineConsent){
+        if(!tasks&&(voice||photo)&&!modelUsable()){cameraMessage(modelNote.getText().toString());return;}
+        if(!tasks&&(voice||photo)&&online&&!onlineConsent){
             int target=service;
             String name=serviceName()+(target==2?"（"+apiName+"）":"");
             new android.app.AlertDialog.Builder(this).setTitle("确认使用 "+serviceName())
@@ -533,14 +689,14 @@ public final class MainActivity extends MobileLayout {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},13);return;
         }
         String prompt=question.getText().toString().trim();
-        Bitmap image=(photo||voice)?camera.latest():null;
-        if((photo||voice)&&(image==null||Mixed.now()-camera.frameAt>1200000)){
+        Bitmap image=picture&&!live?camera.latest():null;
+        if(picture&&!live&&(image==null||Mixed.now()-camera.frameAt>1200000)){
             cameraMessage("等待清晰的实时取景画面，请稍后再试。");return;
         }
         if(photo&&prompt.isEmpty()){cameraMessage("请输入问题或选择常用问法。");return;}
         long press=Mixed.now();
         List<FrameSeries.Shot<Bitmap>> shots=null;
-        if(seriesReady&&(photo||voice)){
+        if(!live&&seriesReady&&(photo||voice)){
             int count=frameCount();
             shots=camera.ring.select(count,camera.gap,press);
             if(shots.size()!=count){
@@ -553,7 +709,28 @@ public final class MainActivity extends MobileLayout {
         final Mixed.Feed f=voice?new Mixed.Feed():null;
         current=f;
         Job job=new Job(kind,image,prompt,f,policy.getSelectedItemPosition(),window.getSelectedItemPosition());
-        if(chooseModel)job.route=(photo||voice)?service:0;
+        if(roleTools&&(photo||kind.equals("checkVoice")))job.photoPrefs=rolePreferences();
+        if(chooseModel)job.route=tasks?1:(photo||voice)?service:0;
+        if(live){
+            f.dialogue=true;f.picture=picture;
+            f.phoneInput=tasks&&phoneInput;
+            f.entry=tasks?"task":jarvis.isChecked()?"jarvis":"chat";
+            f.read=readSegments.isChecked()&&segments;f.fresh=tasks&&sendFresh;
+            if(voiceControl)f.voicePrefs=rolePreferences();
+            if(f.read){
+                SegmentPlayer player=new SegmentPlayer(()->s.post(()->{
+                    if(current==f||current==null)info.setText("播放器不可用，已保留文字");
+                }));
+                stream=player;player.start();
+            }
+        }
+        step.setVisibility(View.GONE);plan.setVisibility(View.GONE);
+        if(roleTest){
+            job.rolePrefs=rolePreferences();
+            roleResult.setText("正在检测角色合成与手机装载，首次加载可能需要一两分钟。");
+            roleResult.setVisibility(View.VISIBLE);
+            refresh();s.jobs.offer(job);return;
+        }
         if(kind.equals("checkVoice")){
             voiceState.setText("正在检测蓝牙回传和音频装载，不会播放。");
             refresh();s.jobs.offer(job);return;
@@ -576,7 +753,11 @@ public final class MainActivity extends MobileLayout {
             progress.setProgress(0);labInfo.setText("正在准备测试素材…");
         }
         if(voice){
-            f.live=true;f.frameAt=camera.frameAt;f.width=image.getWidth();f.height=image.getHeight();
+            f.live=true;
+            if(picture){
+                f.frameAt=camera.frameAt;
+                f.width=live?camera.edge*3/4:image.getWidth();f.height=live?camera.edge:image.getHeight();
+            }
             focus.recording=true;focus.invalidate();
             hold.setText("松开发送  ·  上滑取消");paint(hold,MINT,WHITE,12);
             info.setText("采集中，最长 15 秒。");
@@ -584,8 +765,10 @@ public final class MainActivity extends MobileLayout {
                 if(current!=f||f.release>=0)return;
                 focus.add(level);
                 hold.setText(String.format(Locale.CHINA,"松开发送   %.1f 秒   上滑取消",frames/50.0));
-            })).start();
-            new Thread(()->{
+            }),()->s.post(()->showSending(f))).start();
+            if(live){
+                if(picture)camera.begin(f);
+            }else new Thread(()->{
                 try{
                     byte[] jpeg=prepare(job);f.image(jpeg);
                     s.post(()->{if(current==f&&!f.cancelled)showThumb(job);});
@@ -640,11 +823,11 @@ public final class MainActivity extends MobileLayout {
                 if(session!=this)return;
                 server.close();server=null;
                 Link link=new Link(peer.getInputStream(),peer.getOutputStream());
-                arm(18000);
+                arm(46000);
                 String routeInfo=link.hello(new JSONObject().put("model",Build.MODEL).put("android",Build.VERSION.RELEASE)
                         .put("sdk",Build.VERSION.SDK_INT).put("frameCodec",1).put("tts",ttsReady).put("replyAudio",1)
-                        .put("voiceChoice",1).put("routeChoice",1).put("series",1).put("maxFrames",10).put("video",phoneFormats)
-                        .put("codex",1).toString());
+                        .put("voiceChoice",1).put("dialogue",1).put("voiceControl",1).put("routeChoice",1).put("series",1).put("maxFrames",10).put("video",phoneFormats)
+                        .put("codex",1).put("roleTools",1).put("phoneInput",1).toString());
                 JSONObject policy=routeInfo.isEmpty()?new JSONObject():new JSONObject(routeInfo);
                 if(policy.optBoolean("api",false))throw new IOException("请在电脑端使用本地模型或升级至 Codex 版本");
                 final boolean api=policy.optInt("codex",0)==1;
@@ -658,6 +841,20 @@ public final class MainActivity extends MobileLayout {
                     compressionReady=policy.optInt("frameCodec",0)==1;
                     if(!series)compress.setChecked(false);
                     chooseModel=policy.has("routes");
+                    dialogue=policy.optInt("dialogue",0)==1&&chooseModel;
+                    legacyVoice=!dialogue;
+                    if(legacyVoice)taskMode=false;
+                    taskAllowed=dialogue&&policy.optInt("tasks",0)==1;
+                    segments=dialogue&&policy.optInt("segments",0)==1;
+                    voiceControl=segments&&policy.optInt("voiceControl",0)==1;
+                    roleTools=voiceControl&&policy.optInt("roleTools",0)==1;
+                    phoneInput=taskAllowed&&policy.optInt("phoneInput",0)==1;
+                    normalRole=policy.optString("character","");butlerRole=policy.optString("butler","");
+                    taskWrite=policy.optBoolean("taskWrite",false);taskSearch=policy.optBoolean("taskSearch",false);
+                    if(dialogue&&mode==VOICE&&!attach.isChecked()&&preview)stopCamera();
+                    if(dialogue&&mode==VOICE)info.setText("按住说话，松开发送，上滑取消。");
+                    if(legacyVoice&&mode==VOICE)info.setText("旧版工作台，请打开相机后按住说话。");
+                    layoutMode();
                     availableModels=policy.optInt("routes",api?2:1);
                     if(!chooseModel||!manualModel)service=policy.optInt("defaultRoute",api?1:0);
                     if(service<0||service>2)service=0;
@@ -667,6 +864,7 @@ public final class MainActivity extends MobileLayout {
                     computerVoice=policy.optInt("replyAudio",0)==1;
                     naturalVoice=policy.optInt("naturalVoice",0)==1;
                     voiceOptions();
+                    if(roleTools&&!selectedVoice(normalVoice).isEmpty())warmVoice(false);
                     status.setText(String.format(Locale.CHINA,"蓝牙往返 %.1f ms",ping/1000.0)+(series?(link.aligned?String.format(Locale.CHINA," · 对时 ±%.1f ms",link.clockRadius):" · 对时待复核"):""));
                     refresh();
                 });
@@ -677,8 +875,13 @@ public final class MainActivity extends MobileLayout {
                         arm(30000);link.synchronize();main.removeCallbacks(timeout);
                     }
                     if(job==null){arm(18000);link.ping();main.removeCallbacks(timeout);continue;}
+                    if(job.kind.equals("warm")){
+                        arm(18000);link.warmRole(job.warmButler,job.rolePrefs);main.removeCallbacks(timeout);
+                        continue;
+                    }
                     link.route=job.route;
-                    if(job.kind.equals("checkVoice"))receiveSpeech(link,true);
+                    if(job.rolePrefs!=null)checkRoleSound(link,job);
+                    else if(job.kind.equals("checkVoice"))receiveSpeech(link,true,job.photoPrefs);
                     else if(job.kind.equals("power"))runPower(link,job);
                     else if(job.kind.equals("test"))runTest(link);
                     else if(job.kind.equals("photo"))runPhoto(link,job);
@@ -686,7 +889,7 @@ public final class MainActivity extends MobileLayout {
                     else if(job.kind.equals("compression"))runCompression(link);
                     else runPlan(link,job.kind);
                     main.removeCallbacks(timeout);
-                    post(()->{busy=false;current=null;focus.reset();refresh();});
+                    post(()->{dismissQuestions();busy=false;current=null;focus.reset();refresh();});
                 }
             }catch(Exception e){
                 String why=e.getMessage();
@@ -710,12 +913,29 @@ public final class MainActivity extends MobileLayout {
             if(!job.read||!readEnabled||stop||session!=this)return;
             if(!job.viaComputer){post(()->{if(!stop)localAnswer(text);});return;}
             post(()->{if(readEnabled)voiceState.setText("正在接收电脑合成的语音…");});
-            receiveSpeech(link,false);
+            receiveSpeech(link,false,job.photoPrefs);
         }
-        private void receiveSpeech(Link link,boolean check)throws IOException{
-            arm(45000);
+        private void checkRoleSound(Link link,Job job)throws IOException{
+            arm(180000);
+            boolean butler=job.kind.equals("checkButler");
             long start=Mixed.now();
-            byte[] pcm=link.speech(check);
+            byte[] pcm=link.roleCheck(butler,job.rolePrefs);
+            AudioTrack track=loadAudio(pcm);
+            long elapsed=(Mixed.now()-start)/1000;
+            boolean loaded=track!=null;
+            if(loaded)track.release();
+            link.confirmSpeech(true,loaded);
+            post(()->{
+                roleResult.setText((butler?"贾维斯代配":"问答与任务")+(loaded?
+                    String.format(Locale.CHINA," · 检测通过，已装载 %.1f 秒音频，用时 %d ms，未播放。",pcm.length/32000.0,elapsed):
+                    " · 检测未通过，请检查电脑配音服务和媒体设备。"));
+                roleResult.setVisibility(View.VISIBLE);
+            });
+        }
+        private void receiveSpeech(Link link,boolean check,String preferences)throws IOException{
+            arm(preferences==null?45000:180000);
+            long start=Mixed.now();
+            byte[] pcm=preferences==null?link.speech(check):check?link.roleCheck(false,preferences):link.photoSpeech(preferences);
             AudioTrack track=loadAudio(pcm);
             boolean loaded=track!=null;
             if(check||!loaded){
@@ -761,18 +981,78 @@ public final class MainActivity extends MobileLayout {
             readAnswer(link,job,finalText[0]);
         }
         private void runVoice(Link link,Job job)throws Exception{
-            arm(185000);Mixed.Feed f=job.feed;
+            Mixed.Feed f=job.feed;arm(f.dialogue?1490000:185000);
+            final SegmentPlayer player=stream;
             Mixed.Times t=new Mixed(link,f,new Mixed.Listen(){
-                public void text(String value){post(()->{if(!f.cancelled)answer.setText(value);});}
+                private volatile int silentPrompt;
+                public void text(String value){post(()->{if(current==f&&!f.cancelled)answer.setText(value);});}
+                public void profile(String voice,String butler){post(()->{
+                    if(current==f&&!f.cancelled){
+                        if(selectedVoice(normalVoice).isEmpty())normalRole=voice;
+                        if(selectedVoice(butlerVoice).isEmpty())butlerRole=butler;
+                        info.setText(f.picture?"已收到 "+f.shots+" 帧和语音。":"语音已收到，未发送画面。");
+                        hold.setText(f.entry.equals("task")?"正在处理任务…":"正在回答…");
+                        refresh();
+                    }
+                });}
+                public void plan(String value){post(()->{if(current==f&&!f.cancelled){
+                    plan.setText(value);plan.setVisibility(View.VISIBLE);
+                }});}
+                public void alert(String value){
+                    if(player!=null)player.clearProgress();
+                    status(value);
+                }
+                public void form(int token,String json){post(()->{
+                    if(current!=f||!f.active(token)||isFinishing())return;
+                    dismissQuestions();
+                    try{
+                        questions=new TaskQuestions(MainActivity.this,f,token,json,()->{
+                            // 开始口述时，拦住尚在合成或传输中的追问，避免麦克风录到自己。
+                            silentPrompt=token;
+                            if(player!=null)player.clearProgress();
+                        });
+                    }catch(org.json.JSONException malformed){info.setText("请在电脑上回答追问");}
+                });}
+                public void draft(int token,int index,String text){post(()->{
+                    if(current==f&&questions!=null&&questions.token==token)questions.draft(index,text);
+                });}
+                public void closeForm(int token){
+                    if(silentPrompt==token)silentPrompt=0;
+                    if(player!=null)player.clearProgress();
+                    post(()->{
+                        if(current==f&&questions!=null&&questions.token==token){
+                            dismissQuestions();step.setText("追问已结束，等待任务继续…");
+                        }
+                    });
+                }
+                public void status(String value){post(()->{if(current==f&&!f.cancelled){
+                    step.setText(value);step.setVisibility(View.VISIBLE);
+                }});}
+                public void audio(boolean progress,byte[] data){
+                    if(progress&&f.active(silentPrompt))return;
+                    if(player!=null&&!f.muted&&!f.cancelled&&player==stream)player.offer(progress,data);
+                }
+                public void firstAnswer(){
+                    if(player!=null)player.prioritize();
+                    post(()->{if(current==f&&!f.cancelled){step.setVisibility(View.GONE);plan.setVisibility(View.GONE);}});
+                }
+                public void finishedText(){post(()->{if(current==f&&!f.cancelled){
+                    info.setText("正文已收齐");
+                    hold.setText(f.read&&!f.muted?"正在接收角色语音…":"正在结束本轮…");
+                }});}
                 public void progress(int a,int b){}
             }).run("voice",job.policy,"live",0,0,0,job.window);
+            if(player!=null){if(f.cancelled||!t.failure.isEmpty())player.shutdown();else player.end();}
             post(()->{
                 if(!t.failure.isEmpty()){
-                    answer.setText(t.failure);info.setText("可以再按住说话。");return;
+                    step.setVisibility(View.GONE);plan.setVisibility(View.GONE);answer.setText(t.response.isEmpty()?t.failure:t.response+"\n\n"+t.failure);
+                    info.setText(f.entry.equals("task")?"请先核对操作结果。若会话中断，点新建会话。":"可以再按住说话。");return;
                 }
-                info.setText(confirm(job)+String.format(Locale.CHINA,"%s    语音 %.1f 秒    松手至首字 %.0f ms",job.policy,t.frames/50.0,t.first/1000.0));
+                if(f.fresh)sendFresh=false;
+                String detail=f.dialogue?(f.picture?f.shots+" 帧 · ":"纯语音 · "):confirm(job);
+                info.setText(detail+String.format(Locale.CHINA,"%s    语音 %.1f 秒    松手至首字 %.0f ms",job.policy,t.frames/50.0,t.first/1000.0));
             });
-            if(t.failure.isEmpty()&&!f.cancelled)readAnswer(link,job,t.response);
+            if(!f.dialogue&&t.failure.isEmpty()&&!f.cancelled)readAnswer(link,job,t.response);
         }
         private void runPower(Link link,Job job)throws Exception{
             PowerMeter meter=new PowerMeter(MainActivity.this);

@@ -66,3 +66,30 @@ def restore_group(packet):
                 "标记":("现场","对照","预热")[trial],"计划间隔毫秒":gap,"选择时刻微秒":press,
                 "采集微秒":times,"帧型":kinds,"各帧字节":sizes,"总字节":len(packet)}
     return photo
+
+# NVT1 专用于一次录音。独立 JPEG 和录音使用同一个手机单调时钟，单位为微秒。
+VOICE_GROUP=struct.Struct("!4sHBBQQQ")
+def restore_voice(packet,expected_start):
+    if len(packet)<VOICE_GROUP.size:raise ValueError("语音画面组不完整")
+    magic,edge,n,reserved,press,origin,release=VOICE_GROUP.unpack_from(packet)
+    if (magic!=b"NVT1" or edge not in (320,640,960) or not 1<=n<=3 or reserved or press!=expected_start
+            or not 0<press<=origin<=release<2**60 or release-press>17_000_000):
+        raise ValueError("语音画面参数或录音时刻无效")
+    times=[];images=[];raws=[];pos=VOICE_GROUP.size
+    for i in range(n):
+        if pos+ITEM.size>len(packet):raise ValueError("语音帧描述不完整")
+        stamp,size=ITEM.unpack_from(packet,pos);pos+=ITEM.size
+        if (not 0<size<=len(packet)-pos or not 0<stamp<=release or stamp<press-1_200_000
+            or (i and (stamp<=times[-1] or stamp<press))):raise ValueError("画面采样时间或长度错误")
+        raw=packet[pos:pos+size];pos+=size
+        with Image.open(BytesIO(raw),formats=["JPEG"]) as frame:
+            if frame.size!=(edge*3//4,edge):raise ValueError("语音帧尺寸错误")
+            images.append(frame.convert("RGB"))
+        times.append(stamp);raws.append(raw)
+    if pos!=len(packet):raise ValueError("语音画面存在额外数据")
+    photo=Rebuilt(raws[-1]);photo.frames=images;photo.originals=raws;photo.times=times
+    photo.origin=origin;photo.release=release;photo.sent_size=len(packet);photo.method="JPEG";photo.kind=f"{n} 帧 · 语音取景"
+    photo.meta={"帧数":n,"长边":edge,"压缩":"JPEG","处理":"原图","标记":"现场","计划间隔毫秒":0,
+                "选择时刻微秒":release,"按下微秒":press,"首音频微秒":origin,"采集微秒":times,
+                "帧型":["整图"]*n,"各帧字节":list(map(len,raws)),"总字节":len(packet)}
+    return photo

@@ -124,6 +124,24 @@ class LocalModel:
         payload = {"model": "local", "stream": True, "cache_prompt": False, "temperature": 0, "seed": 42, "max_tokens": limit,
                    "messages": [{"role": "system", "content": instruction(prompt.split("。",1)[-1] if len(frames)>1 and prompt.startswith("各图相对") else prompt)},
                                 {"role": "user", "content": content}]}
+        yield from self._stream(payload)
+
+    def chat(self,text,style,funny=False):
+        payload={"model":"local","stream":True,"cache_prompt":False,
+                 "temperature":.2,"max_tokens":240,
+                 "messages":[{"role":"system","content":style},{"role":"user","content":text}]}
+        if funny:
+            # 2B 本地模型在长系统提示下容易只给出标点。用短剧本引导，约束单句格式，
+            # 由同一个模型生成实际内容，无第二轮改写，也不在程序里匹配用户的要求。
+            script=("荒诞喜剧《管家又闹笑话了》\n"
+                    "主人：给我一点底气。管家：已将您的鞋底充满气。\n"
+                    "主人：我需要冷静。管家：已将您的头脑放进冰箱。\n"
+                    f"主人：{text}\n管家：")
+            payload.update(messages=[{"role":"user","content":script}],temperature=.72,max_tokens=100,
+                grammar='root ::= ("好的，已将" | "先生，已把" | "遵命，我把" | "已将") [一-鿿0-9]{3,43} "。"')
+        yield from self._stream(payload)
+
+    def _stream(self,payload):
         with self.lock, self.http.post(self.url + "/v1/chat/completions", json=payload, stream=True,
                                        timeout=(3, 90)) as response:
             response.raise_for_status()

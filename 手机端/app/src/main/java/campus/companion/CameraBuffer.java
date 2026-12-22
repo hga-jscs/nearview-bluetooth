@@ -20,6 +20,15 @@ final class CameraBuffer implements TextureView.SurfaceTextureListener {
     private final TextureView view;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private Bitmap last;
+    private VoiceCapture capture;
+    void begin(Mixed.Feed feed){
+        VoiceCapture session=new VoiceCapture(feed,this);
+        capture=session;
+        if(last!=null)session.sample(last,frameAt);
+        nextSample=0;ui.removeCallbacks(sample);ui.post(sample);
+        session.start();
+    }
+    void finished(VoiceCapture worker){ui.post(()->{if(capture==worker)capture=null;});}
     long frameAt;
     int edge=640, gap=500, previewWidth;
     final FrameSeries.Ring<Bitmap> ring=new FrameSeries.Ring<>();
@@ -40,13 +49,14 @@ final class CameraBuffer implements TextureView.SurfaceTextureListener {
         @Override public void run() {
             if(camera==null || !enabled) return;
             // 十帧时按绝对时刻采样，避免积累截图耗时，最多只留十张位图。
-            long period=count==10?gap*1000L:gap*500L;
+            long period=capture!=null?180000L:count==10?gap*1000L:gap*500L;
             if(ready && view.isAvailable() && Mixed.now()>=nextSample) {
                 ready=false;
                 long at=Mixed.now();
                 Bitmap frame=view.getBitmap(edge*3/4,edge);
                 if(frame!=null){
                     last=frame;frameAt=at;ring.add(frame,at);
+                    if(capture!=null)capture.sample(frame,at);
                     nextSample=(nextSample==0||at-nextSample>period/3?at:nextSample)+period;
                 }
             }

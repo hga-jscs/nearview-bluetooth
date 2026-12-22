@@ -1,3 +1,5 @@
+import os
+os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 from 电脑端.蓝牙 import Peer
 from 电脑端.工作台 import QApplication,Desk
 from 电脑端.视觉结果 import Review,WIDTHS,SOURCE,BluetoothComparison,load
@@ -64,3 +66,57 @@ def test_events_and_retired_connection(tmp_path):
         assert not w.answer.toPlainText() and not w.question.toPlainText() and w.viewer.frame.isNull()
         assert not list(tmp_path.iterdir())
     finally:w.close()
+
+
+def test_task_disconnect_after_worker_closed(tmp_path):
+    a=QApplication.instance() or QApplication([])
+    w=Desk(folder=tmp_path,peers=lambda:("模拟电脑",[Peer("模拟终端",1,True)]))
+    try:
+        w.event_inbox(0,"mixed_start",{"mode":"voice","policy":"D"})
+        w.event_inbox(0,"mixed",{"请求":1,"模式":"voice","策略":"D","结果":"中断","语音入口":"task"})
+        assert w.dialogue is None
+        w.event_inbox(0,"offline","断开连接")
+        assert "结果未知" in w.status.toolTip() and "不会自动重发" in w.status.toolTip()
+        w.event_inbox(0,"text","来自上一轮的迟到回答")
+        assert not w.answer.toPlainText()
+        w.stop("普通断开")
+        assert w.status.toolTip()=="普通断开"
+    finally:w.close()
+
+
+def test_phone_result_closes_desktop_question():
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QDialog, QLineEdit
+    from 电脑端.交互设置 import decide
+    from 电脑端.任务会话 import Decision
+    from 电脑端.手机追问 import PhoneForm
+    from 电脑端.传输 import Kind
+    from 电脑端.语音交互 import public_progress
+
+    app=QApplication.instance() or QApplication([])
+    decision=Decision("Codex 追问","",[{"id":"field","question":"需要哪一版？"}])
+    form=PhoneForm(lambda *_:None,False)
+    assert form.open(decision,public_progress)
+    observed=[]
+    def phone_reply():
+        dialog=app.activeModalWidget()
+        if isinstance(dialog,QDialog):
+            observed.append(dialog.windowTitle())
+            dialog.findChild(QLineEdit).setText("电脑尚未提交的草稿")
+        form.receive(Kind.FORM_ANSWER,form.token,'["手机已确认"]'.encode())
+
+    def timeout():
+        observed.append("超时")
+        if app.activeModalWidget():app.activeModalWidget().reject()
+
+    guard=QTimer()
+    guard.setSingleShot(True)
+    guard.timeout.connect(timeout)
+    guard.start(3000)
+    QTimer.singleShot(40,phone_reply)
+    try:
+        decide(None,decision)
+        assert observed==["Codex 追问"]
+        assert decision.value=={"field":{"answers":["手机已确认"]}}
+        assert app.activeModalWidget() is None
+    finally:guard.stop()
