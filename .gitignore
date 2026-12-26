@@ -3,6 +3,8 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/近景助手_实验排期与批次登记.csv
+!/近景助手_语音与下行记录.csv
 !/requirements.txt
 !/本地推理依赖.txt
 !/安装开发环境.cmd

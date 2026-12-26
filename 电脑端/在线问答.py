@@ -51,7 +51,7 @@ def executable():
 def arguments(paths):
     args=[executable(),"exec","--sandbox","read-only","--skip-git-repo-check","--ephemeral",
           "--ignore-user-config","--no-subagents","--json","-c",'web_search="disabled"',
-          "-c",'approval_policy="never"',"-c",'model_reasoning_effort="low"']
+          "-c",'approval_policy="never"',"-c",'model_reasoning_effort="low"',"-c",'service_tier="priority"']
     for feature in ("shell_tool","unified_exec","apps","memories","multi_agent","image_generation"):
         args+=["--disable",feature]
     for path in paths:args+=["--image",str(path)]

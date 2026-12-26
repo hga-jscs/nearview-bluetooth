@@ -126,6 +126,10 @@ class TaskSession:
                 "app-server",
                 "--stdio",
                 "-c",
+                'model_reasoning_effort="low"',
+                "-c",
+                'service_tier="priority"',
+                "-c",
                 'approval_policy="on-request"',
                 "-c",
                 'web_search="' + ("live" if self.options.search else "disabled") + '"',
@@ -186,7 +190,7 @@ class TaskSession:
                 self._call(
                     "initialize",
                     {
-                        "clientInfo": {"name": "nearview", "title": "近景助手", "version": "0.9.2"},
+                        "clientInfo": {"name": "nearview", "title": "近景助手", "version": "0.9.3"},
                         "capabilities": {"experimentalApi": False},
                     },
                     self.closed,

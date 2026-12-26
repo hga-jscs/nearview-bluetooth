@@ -7,6 +7,7 @@ from .任务会话 import TaskSession, TaskOptions, Interrupted
 from .在线问答 import OnlineError
 from .多帧传输 import restore_voice
 from .手机追问 import PhoneForm, REPLIES
+from .识图 import Vision
 
 NORMAL = "你是中文语音助手。直接回答用户口述的问题，不重复提问或指令。要求只说结果时仅输出结果。用简短自然的口语回答，不调用工具，不声称执行了现实操作。"
 BUTLER = (
@@ -95,18 +96,34 @@ class Dialogue:
         funny = meta["entry"] == "jarvis" or invocation is not None
         if funny:
             emit("butler", True)
+        target = getattr(ask, "__self__", None)
         if photo is None or funny:
-            target = getattr(ask, "__self__", None)
             if not hasattr(target, "chat"):
                 raise RuntimeError("此模型尚未支持纯语音")
             utterance = question[invocation.end() :] if invocation else question
             stream = target.chat(utterance or "贾维斯", BUTLER if funny else NORMAL, funny)
-        else:
+        elif isinstance(target, Vision) and target.api is not None:
             offsets = [round((x - photo.origin) / 1000) for x in photo.times]
             hint = (
                 f"附图依次采于录音起点后 {offsets} 毫秒，负数表示按下前。只描述实际可见内容，不推测图间经过。"
             )
             stream = ask(photo, hint + question)
+        else:
+            stream = iter(ask(photo, question))
+            if isinstance(target, Vision) and target.api is None:
+                # 本地图像模型偶尔只给出空白或标点。等到首个有效字符再发，避免重试时重复播报。
+                prefix = ""
+                for value in stream:
+                    if cancel.is_set():
+                        return
+                    prefix += value or ""
+                    if re.search(r"\w", prefix):
+                        emit("text", prefix)
+                        break
+                else:
+                    if cancel.is_set():
+                        return
+                    stream = ask(photo, question)
         for value in stream:
             if cancel.is_set():
                 return

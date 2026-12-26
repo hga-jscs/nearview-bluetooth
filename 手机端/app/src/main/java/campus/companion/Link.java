@@ -27,6 +27,12 @@ final class Link {
         return ",\"route\":"+route+(route==0?"":",\"confirm\":true");
     }
     int nextId(){return ++lastId;}
+    String queue(String body)throws IOException{
+        byte[] bytes=body.getBytes(StandardCharsets.UTF_8);
+        if(bytes.length>4096)throw new IOException("队列记录过长");
+        send(43,0,0,bytes);
+        return read(43,0,0);
+    }
 
     interface Reply { void show(String value); }
     static final class Times {

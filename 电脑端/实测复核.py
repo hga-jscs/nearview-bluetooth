@@ -3,7 +3,7 @@ import json
 from statistics import median
 from .能耗 import calculate,pairs
 from .时钟同步 import fit,center,interpolate,calibrated
-from .多帧传输 import GROUP, ITEM, COUNTS, ALL_METHODS
+from .多帧传输 import GROUP, VOICE_GROUP, ITEM, COUNTS, ALL_METHODS
 from .画面重建 import METHODS
 from 实验.核对结果 import read
 
@@ -45,8 +45,11 @@ def images(rows,sync=None):
     groups={};details=[]
     for r in rows:
         stamps=r["采集微秒"]
-        if not (len(stamps)==len(r["各帧字节"])==len(r["帧型"])==r["帧数"] and r["帧数"] in COUNTS
-                and r["总字节"]==sum(r["各帧字节"])+GROUP.size+len(stamps)*ITEM.size
+        voice=r.get("模式")=="语音" and "首音频微秒" in r
+        counts=(1,2,3) if voice else COUNTS
+        header=VOICE_GROUP if voice else GROUP
+        if not (len(stamps)==len(r["各帧字节"])==len(r["帧型"])==r["帧数"] and r["帧数"] in counts
+                and r["总字节"]==sum(r["各帧字节"])+header.size+len(stamps)*ITEM.size
                 and r["压缩"] in ALL_METHODS and all(a<b for a,b in zip(stamps,stamps[1:]))):
             raise ValueError("帧数、时间顺序或字节总量不符")
         if "对时轮次" in r:

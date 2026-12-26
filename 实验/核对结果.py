@@ -1,6 +1,7 @@
 """核对冻结题库、发包计划、两端日志与回放输入。按链路、批次和整套实验分开汇总。"""
 import csv, hashlib, json, math, random, statistics, zipfile
-from collections import Counter, defaultdict
+from collections import Counter
+import itertools
 from pathlib import Path
 from PIL import Image
 from .视觉测试 import ROOT as V, SIZES, TYPES, SEED, grade, dump, filehash
@@ -68,12 +69,39 @@ def validate_assets():
     print("APK",len(index),"个文件一致")
     return index
 
-def trace_index(path):
-    records=defaultdict(list)
+def record_files(folder,pattern):
+    """自动队列的封存副本只由队列分析读取，常规汇总不得在 raw 里写表。"""
+    return (p for p in folder.rglob(pattern) if "队列回环" not in p.parts and p.parent.name!="raw")
+
+
+def stream(path,batch):
+    """两端均按请求写一段有序的事件。只在内存里保留当前请求。"""
+    prior=0
+    if not path.is_file():return
     with path.open(encoding="utf8") as f:
-        for line in f:
-            item=json.loads(line);records[str(item["request_id"])].append(item)
-    return records
+        records=(json.loads(line) for line in f if line.strip())
+        for req,rows in itertools.groupby(records,lambda e:e["request_id"]):
+            part=list(rows)
+            check(req>prior and all(e["batch"]==batch for e in part),"事件顺序或批次异常")
+            yield req,part
+            prior=req
+
+
+class Events:
+    def __init__(self,path,batch):
+        self.source=stream(path,batch)
+        self.current=next(self.source,None)
+
+    def take(self,req):
+        while self.current and self.current[0]<req:
+            self.current=next(self.source,None)
+        if self.current and self.current[0]==req:
+            _,part=self.current
+            self.current=next(self.source,None)
+            return part
+        return []
+
+
 def verify_one(r,send,recv,assets):
     p=r["策略"];pic,voice=r["样本"].split("_")
     for k,suffix,name in [("图像",".jpg",pic),("音频",".pcm",voice)]:
@@ -181,7 +209,12 @@ def process(path,labels,assets,write=dump):
     batch=path.stem.removesuffix("-混合")
     check(all(r["批次"]==batch and r["链路"]==rows[0]["链路"] for r in rows),"批次或链路混入")
     paths=lambda name:path.parent/(batch+"-"+name)
-    mobile=trace_index(paths("手机.jsonl"));desktop=trace_index(paths("电脑.jsonl"))
+    mobile=Events(paths("手机.jsonl"),batch)
+    desktop=Events(paths("电脑.jsonl"),batch)
+    for r in rows:
+        if r["模式"] in ("transport","paired","window") and r["结果"] not in ("取消","中断"):
+            req=int(r["请求"])
+            verify_one(r,mobile.take(req),desktop.take(req),assets)
     full=0
     for mode in ("transport","paired","window"):
         plan=([("D","size120","voice1",str(rep),"120","1") for rep in range(1,6) for _ in range(4)]
@@ -202,7 +235,6 @@ def process(path,labels,assets,write=dump):
                 check(int(r["窗口字节"])==expected,"窗口顺序错误")
             method,pic,speech,rep,size,seconds=plan[len(part)]
             check((r["策略"],r["样本"],r["重复"],r["设定KiB"],r["设定秒"])==(method,pic+"_"+speech,rep,size,seconds),"与冻结计划不一致 "+r["请求"])
-            rid=r["请求"];verify_one(r,mobile[rid],desktop[rid],assets)
             part.append(r)
             if len(part)==target:sets.append(part);part=[]
         if not sets:print(batch,mode,"未完成，保留原始数据，不合并");continue
@@ -223,8 +255,8 @@ def process(path,labels,assets,write=dump):
 def run():
     labels=validate_visual();assets=validate_assets()
     for folder in [ROOT/"本机检查",ROOT/"联测记录",ROOT/"在线记录",ROOT/"接口记录"]:
-        total=sum(process(p,labels,assets) for p in sorted(folder.rglob("*-混合.csv")))
-        for path in sorted(folder.rglob("*-压缩逐帧.csv")):
+        total=sum(process(p,labels,assets) for p in sorted(record_files(folder,"*-混合.csv")))
+        for path in sorted(record_files(folder,"*-压缩逐帧.csv")):
             from 电脑端.压缩实验 import COUNT,verify
             values=read(path)
             if len(values)<COUNT:

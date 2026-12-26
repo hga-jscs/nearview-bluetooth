@@ -239,7 +239,7 @@ def verify_digit_card():
     assert not any(c.isdigit() for c in digit)
     assert instruction("蓝色盒子上的编号是多少？只回答数字。")!=digit
     assert instruction("图中有几个数字？")!=digit
-    assert "画面中心" in instruction("请问这是什么")
+    assert instruction("请问这是什么") == "你是随身视觉助手。根据照片用一句简短中文直接回答问题。"
     window=tk.Tk()
     window.withdraw()
     try:

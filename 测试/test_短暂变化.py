@@ -63,6 +63,7 @@ def test_local_layout_and_fallback():
     for tag, prompt in [("预热", question), ("对照", question), ("现场", "最后一张是什么？"), ("现场", "数字是几")]:
         photo.meta = {"标记": tag}
         assert list(vision.ask(photo, prompt)) == ["收到"]
+        assert calls[-1][1] == prompt
         assert len(calls[-1][0]) == 5 and "放大帧序号" not in photo.meta
     photo.meta = {"标记": "现场"}
     assert list(vision.ask(photo, question)) == ["收到"]
@@ -70,7 +71,7 @@ def test_local_layout_and_fallback():
     assert len(images) == 1 and images[0].shape == (390, 240, 3)
     assert photo.meta["放大帧序号"] == 3
     assert np.array_equal(images[0][:320], original[2][:, :, ::-1])
-    assert "[-2000, -1510, -1000, -495, 0]" in prompt and prompt.endswith(question)
+    assert prompt == question
     assert all(np.array_equal(a, b) for a, b in zip(photo.frames, original))
     photo.frames = [photo.frames[0]] * 5
     photo.meta = {"标记": "现场"}

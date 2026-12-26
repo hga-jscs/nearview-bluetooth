@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import statistics
+import socket
 import struct
 import time
 
@@ -57,6 +58,7 @@ class Kind(IntEnum):
     DICTATE_END=40
     FORM_DRAFT=41
     FORM_CLOSED=42
+    QUEUE=43
 
 
 def read_exact(conn, count):
@@ -252,6 +254,8 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
         raise ValueError("API 需要手机选择并明确确认")
     event=notify or (lambda name, data: None)
     req=previous=0
+    queue=None
+    original_timeout=conn.gettimeout() if hasattr(conn,"gettimeout") else None
     row=None
     try:
         kind,req,seq,data=receive(conn)
@@ -308,6 +312,9 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
             report.route="Codex"
             info.update({"推理方式":"Codex","视觉模型":api.model})
             settings["codex"]=1
+        if hello.get("queue")==1 and settings.get("frameCodec") and settings.get("series"):
+            settings["queue"]=1
+            info["手机版本"]=str(hello.get("app","未知"))[:24]
         greeting=json.dumps(settings).encode("utf8") if settings else b""
         report.device(info)
         if api is not None and not switchable:
@@ -322,6 +329,27 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
         while True:
             kind,req,seq,data=receive(conn)
             received=clock_us()
+            if kind==Kind.QUEUE and settings.get("queue") and not (req or seq):
+                from .实验队列 import Queue
+                data=metadata(data)
+                try:
+                    if queue is None:
+                        queue=Queue(report,info,event,live=getattr(conn,"family",None)==getattr(socket,"AF_BLUETOOTH",32))
+                        response=queue.start(data,previous,settings,choices,dialogue)
+                    else:
+                        response=queue.next(data)
+                except Exception as ex:
+                    message="队列停止 · "+str(ex)[:160]
+                    event("progress",message)
+                    queue.finish(message)
+                    response={"finish":message}
+                if "finish" in response:
+                    queue=None
+                    conn.settimeout(original_timeout)
+                else:
+                    conn.settimeout(55 if response["action"] in ("test","compression") else 195)
+                send(conn,Kind.QUEUE,data=json.dumps(response,ensure_ascii=False).encode("utf8"))
+                continue
             if report.images is not None:report.images.expire()
             if report.clock is not None and req==0:
                 if kind in (Kind.SYNC,Kind.SYNC_END):
@@ -344,6 +372,9 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
                 send(conn,Kind.DONE)
                 continue
             if kind==Kind.SPEAK:
+                if queue is not None:
+                    if req or seq:raise ValueError("队列只接受静音检测")
+                    queue.begin(0,metadata(data))
                 if data and not (req or seq) and settings.get("voiceControl")==1:
                     test=metadata(data)
                     if set(test)!={"butler","voicePrefs"} or type(test["butler"]) is not bool:
@@ -371,6 +402,7 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
                 raise ValueError("请求头或序号无效")
             previous=req
             meta=metadata(data)
+            if queue is not None:queue.begin(req,meta)
             if meta.get("kind")=="compression":
                 if trial is None:raise ValueError("未协商压缩协议")
                 trial.receive_frame(conn,req,meta,len(data),notify)
@@ -394,7 +426,8 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
                 if not switchable and api is not None and meta.get("mode")=="paired" and not api.allow_batch:
                     raise ValueError("在线模式不允许批量回放，请切换本地模型")
                 from .混合传输 import exchange
-                reply=exchange(conn,report,req,meta,current_ask,event,start,info,enhanced=enhanced)
+                reply=exchange(conn,report,req,meta,current_ask,event,start,info,enhanced=enhanced,
+                               scheduled_voice=queue is not None and queue.current["模块"]=="V")
                 if enhanced_voice or "replyAudio" not in settings:reply=""
                 continue
             task,size,rep=validate_begin(meta,report.max_image)
@@ -502,6 +535,8 @@ def serve(conn,folder,ask=None,notify=None,*,api=None,enhanced=False,voice_speed
         if not isinstance(error,EOFError):
             raise
     finally:
+        if queue is not None and not queue.finished:
+            queue.finish("连接中断，未自动重试")
         if dialogue is not None:dialogue.close()
         if report.images is not None:report.images.clear()
     return report

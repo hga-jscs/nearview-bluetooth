@@ -18,7 +18,7 @@ def save_csv(path,row):
 def safe_cell(s):
     return "'"+s if s.startswith(("=","+","-","@")) else s
 
-def exchange(conn,report,req,meta,ask,event,start,info,*,enhanced=False):
+def exchange(conn,report,req,meta,ask,event,start,info,*,enhanced=False,scheduled_voice=False):
     mode,policy,sample=map(meta.get,("mode","policy","sample"))
     if mode not in ("transport","voice","paired","window") or policy not in ("A","B","C","D"):raise ValueError("未知传输方案")
     if not isinstance(sample,str) or not re.fullmatch("[a-z0-9_]{1,48}",sample):raise ValueError("样本编号非法")
@@ -115,7 +115,8 @@ def exchange(conn,report,req,meta,ask,event,start,info,*,enhanced=False):
             ready=clock_us()
             row["电脑收齐毫秒"]=ms(ready-start)
             record("READY",stamp=ready)
-            if mode!="voice":
+            # 仅电脑队列里的内置回放可保留素材摘要，日常录音和随手拍仍不留指纹。
+            if mode!="voice" or scheduled_voice:
                 row.update({"图像摘要":expected,"音频摘要":checksum.hexdigest()})
             if enhanced_voice:
                 from .语音交互 import reply

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QDialog,QTableWidget,QTableWidgetItem,QHeaderView
     QAbstractItemView,QButtonGroup,QProgressBar)
 from .工作台 import button,card,label,stack,badge,Devices,BLUE,MUTED,GREEN,INK,STYLE
 from .压缩实验 import verify,COUNT
-from 实验.核对结果 import read,process
+from 实验.核对结果 import read,process,record_files
 
 ROOT=Path(__file__).resolve().parents[1]
 TITLES=("压缩","窗口","调度","配对")
@@ -84,7 +84,7 @@ def collect_batches(root):
                     "已与原表核对批次、字节和手机计时。判分只保留结果，无法回看现场照片或回答。"))
             except (ValueError,KeyError,IndexError,TypeError,OSError) as exc:
                 batches.append(Batch(key,"现场",path,[],rows,"需检查",str(exc)))
-        for path in sorted(folder.rglob("*-压缩逐帧.csv")):
+        for path in sorted(record_files(folder,"*-压缩逐帧.csv")):
             name=path.name.removesuffix("-压缩逐帧.csv")
             rows=[]
             try:
@@ -99,7 +99,7 @@ def collect_batches(root):
                 batches.append(Batch(name,"压缩",path,summary,rows,"逐帧复核","已核对输入摘要、序列、引用与计时，按逐帧数据复算。"))
             except (ValueError,KeyError,IndexError,TypeError,OSError,ArithmeticError) as exc:
                 batches.append(Batch(name,"压缩",path,[],rows,"需检查",str(exc)))
-        for path in sorted(folder.rglob("*-混合.csv")):
+        for path in sorted(record_files(folder,"*-混合.csv")):
             name=path.name.removesuffix("-混合.csv")
             computed={}
             try:
@@ -126,7 +126,7 @@ def collect_batches(root):
             except (ValueError,KeyError,IndexError,TypeError,OSError,ArithmeticError) as exc:
                 batches.append(Batch(name,"日志",path,[],[],"需检查","批次仍在写入或校验失败。"+str(exc)[:120]))
         for kind in TITLES:
-            for path in folder.rglob("*-"+kind+"汇总.csv"):
+            for path in record_files(folder,"*-"+kind+"汇总.csv"):
                 key=path.name.removesuffix("-"+kind+"汇总.csv")
                 if kind=="压缩":
                     if path.with_name(key+"-压缩逐帧.csv").exists():continue
@@ -173,6 +173,8 @@ class Audit(QDialog):
         top=stack();outer.addLayout(top)
         top.addWidget(label("数据审计",23,INK,True))
         self.state=label("");top.addWidget(self.state);top.addStretch()
+        self.queue=button("无人值守结果",self.queue_results,"light");top.addWidget(self.queue)
+        self.queue.setToolTip("打开最新一次真机实验摘要，若仍在运行则打开其记录目录")
         self.open=button(" 原始文件",self.reveal,"","folder");top.addWidget(self.open)
         self.reload=button(" 重新核对",self.refresh,"light","refresh");top.addWidget(self.reload)
         self.picker=Devices();self.picker.setMinimumHeight(41)
@@ -306,3 +308,13 @@ class Audit(QDialog):
     def reveal(self):
         batch=self.current()
         if batch:os.startfile(str(batch.path.parent))
+
+    def queue_results(self):
+        from .实验队列 import output_root
+        root=output_root(True)
+        latest=max((p.parent for p in root.glob("*-*-*/检查点.json")),default=None)
+        if latest is None:
+            self.state.setText("暂无真机队列记录")
+            return
+        page=latest/"实验摘要.html"
+        os.startfile(str(page if page.is_file() else latest))

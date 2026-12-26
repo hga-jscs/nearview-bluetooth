@@ -26,7 +26,7 @@ abstract class MobileLayout extends Activity {
     Button checkRole;
     TextView roleNote,roleResult;
     static final String[] ROLES={"跟随电脑","派蒙","九条裟罗","奥兹","戴因斯雷布"};
-    Button wait,bench,capture,ask,hold,transport,pairedRun,cancel,compression,windows,checkVoice;
+    Button wait,bench,capture,ask,hold,transport,pairedRun,cancel,compression,windows,checkVoice,autoRun;
     Button power,startPower,backToLab,presets;
     TextView status,info,answer,voiceState,pill,labInfo,answerType,route,powerInfo,powerHint,availability;
     EditText question;
@@ -189,6 +189,7 @@ abstract class MobileLayout extends Activity {
         labInfo=label(replay,"连接电脑后选择实验。",13,MUTED,false,0,5);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         progress.setProgressTintList(ColorStateList.valueOf(BLUE));add(replay,progress,-1,9,0,5);
+        autoRun=button(replay,"无人值守实验",true,48,0,8);
         bench=button(replay,"蓝牙测速   ·   20 轮",false,46,0,8);
         transport=button(replay,"四种调度对照   ·   80 轮",false,46,0,8);
         pairedRun=button(replay,"50 题配对回放   ·   100 轮",false,46,0,8);

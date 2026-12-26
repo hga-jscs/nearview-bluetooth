@@ -68,6 +68,12 @@ def main():
         raise RuntimeError("需要 Python 3.11 x64")
     labels = validate_visual()
     assets = validate_assets()
+    from .实验计划 import ACTIONS, schedule
+    for tier,total in (("short",696),("standard",1740),("full",1840),("extra",65)):
+        plus=tier=="extra"
+        jobs=schedule(dict(tier=tier,minutes=0,voice=plus,role=plus),assets)
+        check(sum(ACTIONS[j["模块"]][1] for j in jobs)==total,"无人值守实验排期不符")
+    print("无人值守计划已核对短版、标准版、含问答版和两项扩展。")
     print(f"冻结题库 {len(labels)} 题，三档图像与逐题判分一致。已核对手机素材 {len(assets)} 份。")
     check_compression()
     if support() != 3:

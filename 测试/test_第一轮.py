@@ -208,7 +208,7 @@ def test_optional_online_failure_does_not_reveal_content(monkeypatch):
         list(在线问答.CodexVision().ask([Image.new("RGB",(32,32))]*2,"private question",[10,12]))
     assert "private" not in str(e.value) and not used[0].exists()
 
-def test_frame_labels_preserve_sequence(monkeypatch):
+def test_frames_preserve_sequence_and_question(monkeypatch):
     from 电脑端 import 模型
     import threading
     seen=[]
@@ -226,7 +226,7 @@ def test_frame_labels_preserve_sequence(monkeypatch):
     obj.url="http://127.0.0.1";obj.lock=threading.Lock();obj.http=Mock()
     assert "".join(obj.ask(["a","b","c"],"颜色"))=="蓝"
     assert [s["image_url"]["url"] for s in seen[-1] if s["type"]=="image_url"]==["a","b","c"]
-    assert seen[0][0]["text"]=="画面 1（第一帧）" and seen[0][4]["text"]=="画面 3（最后一帧）"
+    assert len(seen[0])==4 and seen[0][-1]=={"type":"text","text":"颜色"}
     list(obj.ask(["x"],"颜色"))
     assert len(seen[1])==2 and seen[1][1]["text"]=="颜色"
 

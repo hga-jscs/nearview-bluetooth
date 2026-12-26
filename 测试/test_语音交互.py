@@ -7,7 +7,7 @@ from PIL import Image
 from 电脑端.多帧传输 import restore_voice, restore_group, VOICE_GROUP, ITEM
 from 电脑端.传输 import serve
 from 电脑端.语音交互 import Dialogue, Options, Sentences, speakable, BUTLER, NORMAL
-from 电脑端.识图 import AnswerChoices
+from 电脑端.识图 import AnswerChoices, Vision
 from 电脑端 import 混合传输
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -151,6 +151,58 @@ def test_choice_and_privacy():
     assert "http" not in speakable("文档 https://example.com")
     assert "secret" not in speakable("位置 D:/secret/test.txt")
     assert "尾部" in speakable("句子末尾部")
+
+
+@pytest.mark.parametrize("first, online, expected, attempts", [
+    ([], False, "蓝色。", 2),
+    ([" ", "。"], False, "蓝色。", 2),
+    (["“", "蓝色", "”"], False, "“蓝色”", 1),
+    ([], True, "", 1),
+])
+def test_voice_picture_retry(first, online, expected, attempts):
+    photo = restore_voice(picture(), 1000000)
+    calls, output = [], []
+
+    class Camera(Vision):
+        def ask(self, image, prompt):
+            assert image is photo
+            calls.append(prompt)
+            yield from first if len(calls) == 1 else ["蓝色", "。"]
+
+    vision = Camera()
+    if online:
+        vision.api = object()
+    Dialogue().infer({"entry": "chat"}, vision.ask, "什么颜色", photo,
+                     lambda kind, value: output.append(value), threading.Event())
+    assert "".join(output) == expected and len(calls) == attempts
+    if not online:
+        assert calls == ["什么颜色"] * attempts
+
+
+@pytest.mark.parametrize("failure", ["silent", "exception", "persistent"])
+def test_role_retries_before_sending(monkeypatch, failure):
+    import numpy as np
+    from 电脑端 import 配音服务
+
+    calls = []
+    class Engine:
+        def run(self, args):
+            calls.append(args)
+            if failure == "persistent" or (len(calls) == 1 and failure == "exception"):
+                raise RuntimeError("推理失败")
+            yield 16000, np.full(1600, 0 if len(calls) == 1 else 64, dtype=np.int16)
+
+    monkeypatch.setattr(配音服务, "np", np, raising=False)
+    monkeypatch.setattr(配音服务, "engine", Engine())
+    monkeypatch.setattr(配音服务, "active", "派蒙")
+    monkeypatch.setattr(配音服务, "reference", "平静-测试.wav")
+    if failure == "persistent":
+        with pytest.raises(RuntimeError):
+            配音服务.synthesize("派蒙", "看不清。", 1.1)
+    else:
+        assert len(配音服务.synthesize("派蒙", "看不清。", 1.1)) == 3200
+    assert len(calls) == 2 and calls[0]["parallel_infer"] and not calls[1]["parallel_infer"]
+    assert all(c[k] == calls[0][k] for c in calls for k in ("ref_audio_path", "text", "speed_factor"))
 
 
 def test_streaming_drops_progress():

@@ -31,7 +31,7 @@ def instruction(prompt):
         return "你是数字识别助手。读取图片中最醒目的阿拉伯数字。只输出数字。没有可辨认的数字时回答“无数字”。"
     if any(term in prompt for term in ("号码","编号","几号","读出","文字","写的什么","标签")):
         return "只根据这张图片用一句简短中文回答，看不清就说看不清，不猜编号。"
-    return "你是随身视觉助手。根据照片用一句简短中文直接回答问题。问这是什么时，指出画面中心最主要的物体或场景。能分辨大类就回答大类，读不清的文字不用猜。"
+    return "你是随身视觉助手。根据照片用一句简短中文直接回答问题。"
 
 
 def data_url(frame):
@@ -114,15 +114,11 @@ class LocalModel:
         if not frames or not prompt.strip():
             raise ValueError("需要图像和非空问题")
         content = []
-        for i,frame in enumerate(frames,1):
-            if len(frames)>1:
-                mark="（第一帧）" if i==1 else "（最后一帧）" if i==len(frames) else ""
-                content.append({"type":"text","text":f"画面 {i}{mark}"})
+        for frame in frames:
             content.append({"type":"image_url","image_url":{"url":data_url(frame)}})
-        text = ("按拍摄顺序给出画面，最后一张是当前画面。" if len(frames) > 1 else "")
-        content.append({"type": "text", "text": text + prompt})
+        content.append({"type": "text", "text": prompt})
         payload = {"model": "local", "stream": True, "cache_prompt": False, "temperature": 0, "seed": 42, "max_tokens": limit,
-                   "messages": [{"role": "system", "content": instruction(prompt.split("。",1)[-1] if len(frames)>1 and prompt.startswith("各图相对") else prompt)},
+                   "messages": [{"role": "system", "content": instruction(prompt)},
                                 {"role": "user", "content": content}]}
         yield from self._stream(payload)
 

@@ -49,6 +49,9 @@ public final class MainActivity extends MobileLayout {
     private volatile Mixed.Feed current;
     private volatile boolean stop;
     private String task="";
+    private boolean queueReady;
+    private String queueSetup;
+    private volatile String queueLabel="";
     private boolean has(String permission){
         return Build.VERSION.SDK_INT<23 || checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED;
     }
@@ -109,6 +112,7 @@ public final class MainActivity extends MobileLayout {
             refresh();page.smoothScrollTo(0,0);
         });
         wait.setOnClickListener(v->{if(session==null)startListening();else close("已断开，可重新等待连接");});
+        autoRun.setOnClickListener(v->queueDialog());
         bench.setOnClickListener(v->submit("test"));
         capture.setOnClickListener(v->toggleCamera());
         ask.setOnClickListener(v->submit("photo"));
@@ -347,6 +351,13 @@ public final class MainActivity extends MobileLayout {
         }catch(RuntimeException e){stopSpeech();voiceState.setText("播放失败，保留文字回答。");}
     }
     @Override protected void onResume(){super.onResume();if(session==null)listDevices();}
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(!focused&&busy&&task.equals("queue")){
+            stop=true;
+            if(current!=null)current.cancel();
+        }
+    }
     @Override protected void onStop(){
         close("已退出前台");stopCamera();sent.setImageDrawable(null);sent.setVisibility(View.GONE);
         super.onStop();
@@ -452,6 +463,8 @@ public final class MainActivity extends MobileLayout {
         if(tasks)route.setText("电脑本地转写 · 任务发给 Codex · 审批在电脑完成");
         else if(live&&online)route.setText("问题文字"+(attach.isChecked()?"和画面":"")+"将发给 "+serviceName());
         enable(bench,ready);enable(transport,ready);enable(pairedRun,ready&&!online);
+        enable(autoRun,ready);
+        autoRun.setText(queueLabel.isEmpty()?"无人值守实验":queueLabel);
         enable(compression,ready&&compressionReady);enable(windows,ready&&compressionReady);
         enable(power,!busy&&!online&&(!active||seriesReady));
         enable(backToLab,!busy);enable(startPower,ready&&preview&&seriesReady&&!online);
@@ -648,6 +661,46 @@ public final class MainActivity extends MobileLayout {
         job.encoded=FrameEncoder.encode(pixels,job.method,job.number,job.reference,MainActivity::jpeg);
         return job.encoded.bytes;
     }
+    private void queueDialog(){
+        if(!queueReady||online||taskAllowed||!compressionReady||!seriesReady){
+            labInfo.setText("请使用新版工作台，选择本地模型并关闭 Codex 任务后重连。");
+            return;
+        }
+        final Session owner=session;
+        LinearLayout panel=new LinearLayout(this);
+        int space=(int)(getResources().getDisplayMetrics().density*20);
+        panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(space,space/2,space,0);
+        Spinner plan=new Spinner(this);
+        String[] names={"短版 · 16 套 · 696 条 · 预留 20 分钟","标准版 · 40 套 · 1740 条 · 预留 50 分钟",
+            "含问答版 · 41 套 · 1840 条 · 预留 60 分钟","仅跑下方扩展"};
+        plan.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,names));
+        plan.setSelection(1);panel.addView(plan);
+        CheckBox voice=new CheckBox(this),role=new CheckBox(this);
+        voice.setText("加测语音取景 · 54 轮本地问答");role.setText("加测角色静音装载 · 预热及 10 次");
+        panel.addView(voice);panel.addView(role);
+        EditText minutes=new EditText(this);
+        minutes.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        minutes.setHint("时间预算（分钟，留空不限）");panel.addView(minutes);
+        TextView note=new TextView(this);
+        note.setText("只用内置素材。无需说话、开相机或外放。扩展另计时。保持前台，离开页面会停止。结果存在电脑 D 盘 NearView-实验。");
+        panel.addView(note);
+        ScrollView body=new ScrollView(this);body.addView(panel);
+        new android.app.AlertDialog.Builder(this).setTitle("无人值守实验").setView(body)
+            .setNegativeButton("返回",null).setPositiveButton("开始实验",(d,k)->{
+                try{
+                    String limit=minutes.getText().toString();
+                    int value=limit.isEmpty()?0:Integer.parseInt(limit);
+                    if(value<0||value>1440)throw new IllegalArgumentException();
+                    int index=plan.getSelectedItemPosition();
+                    if(index==3&&!voice.isChecked()&&!role.isChecked()){
+                        labInfo.setText("请至少选择一项扩展。");return;
+                    }
+                    queueSetup=new JSONObject().put("op","start").put("tier",new String[]{"short","standard","full","extra"}[index])
+                        .put("minutes",value).put("voice",voice.isChecked()).put("role",role.isChecked()).toString();
+                    main.post(()->{if(session==owner&&mode==LAB&&!busy)submit("queue");});
+                }catch(Exception e){labInfo.setText("请输入 1 至 1440 分钟或留空。");}
+            }).show();
+    }
     private void submit(String action){
         boolean extended=action.equals("longPower");
         String kind=extended?"power":action;
@@ -708,7 +761,7 @@ public final class MainActivity extends MobileLayout {
         stop=false;task=kind;busy=true;
         final Mixed.Feed f=voice?new Mixed.Feed():null;
         current=f;
-        Job job=new Job(kind,image,prompt,f,policy.getSelectedItemPosition(),window.getSelectedItemPosition());
+        Job job=new Job(kind,image,kind.equals("queue")?queueSetup:prompt,f,policy.getSelectedItemPosition(),window.getSelectedItemPosition());
         if(roleTools&&(photo||kind.equals("checkVoice")))job.photoPrefs=rolePreferences();
         if(chooseModel)job.route=tasks?1:(photo||voice)?service:0;
         if(live){
@@ -827,7 +880,7 @@ public final class MainActivity extends MobileLayout {
                 String routeInfo=link.hello(new JSONObject().put("model",Build.MODEL).put("android",Build.VERSION.RELEASE)
                         .put("sdk",Build.VERSION.SDK_INT).put("frameCodec",1).put("tts",ttsReady).put("replyAudio",1)
                         .put("voiceChoice",1).put("dialogue",1).put("voiceControl",1).put("routeChoice",1).put("series",1).put("maxFrames",10).put("video",phoneFormats)
-                        .put("codex",1).put("roleTools",1).put("phoneInput",1).toString());
+                        .put("codex",1).put("roleTools",1).put("phoneInput",1).put("queue",1).put("app","0.9.3").toString());
                 JSONObject policy=routeInfo.isEmpty()?new JSONObject():new JSONObject(routeInfo);
                 if(policy.optBoolean("api",false))throw new IOException("请在电脑端使用本地模型或升级至 Codex 版本");
                 final boolean api=policy.optInt("codex",0)==1;
@@ -839,6 +892,7 @@ public final class MainActivity extends MobileLayout {
                     peerVideo=series&&policy.optInt("frameCodec",0)==1?policy.optInt("video",0)&3:0;
                     seriesReady=series;camera.reset();updateCamera();syncOptions();
                     compressionReady=policy.optInt("frameCodec",0)==1;
+                    queueReady=policy.optInt("queue",0)==1;
                     if(!series)compress.setChecked(false);
                     chooseModel=policy.has("routes");
                     dialogue=policy.optInt("dialogue",0)==1&&chooseModel;
@@ -880,7 +934,8 @@ public final class MainActivity extends MobileLayout {
                         continue;
                     }
                     link.route=job.route;
-                    if(job.rolePrefs!=null)checkRoleSound(link,job);
+                    if(job.kind.equals("queue"))runQueue(link,job);
+                    else if(job.rolePrefs!=null)checkRoleSound(link,job);
                     else if(job.kind.equals("checkVoice"))receiveSpeech(link,true,job.photoPrefs);
                     else if(job.kind.equals("power"))runPower(link,job);
                     else if(job.kind.equals("test"))runTest(link);
@@ -897,6 +952,87 @@ public final class MainActivity extends MobileLayout {
             }finally{main.removeCallbacks(timeout);shutdown();}
         }
 
+        private String assetDigest()throws Exception{
+            String[] files=getAssets().list("");
+            Arrays.sort(files);
+            StringBuilder s=new StringBuilder();
+            for(String file:files){
+                if(!file.matches("q[0-9]{2}\\.(jpg|pcm)|size(40|120)\\.jpg|voice[13]\\.pcm|(paired|transport)\\.txt|mandarin\\.bin"))continue;
+                java.security.MessageDigest hash=java.security.MessageDigest.getInstance("SHA-256");
+                try(InputStream in=getAssets().open(file)){
+                    byte[] buf=new byte[8192];int length;
+                    while((length=in.read(buf))!=-1)hash.update(buf,0,length);
+                }
+                s.append(file).append(':');
+                for(byte b:hash.digest())s.append(String.format(Locale.US,"%02x",b&255));
+                s.append('\n');
+            }
+            return Link.digest(s.toString().getBytes("UTF-8"));
+        }
+        private VoiceReplay replay(JSONObject plan)throws Exception{
+            String audio=plan.getString("pcm");
+            if(!audio.matches("q[0-9]{2}\\.pcm"))throw new IOException("录音名无效");
+            String files=plan.getString("photos");
+            String[] names=files.isEmpty()?new String[0]:files.split("\\|");
+            if(names.length!=0&&names.length!=6)throw new IOException("候选图数量无效");
+            byte[][] photos=new byte[names.length][];int[][] colors=new int[names.length][];
+            for(int n=0;n<names.length;n++){
+                if(!names[n].matches("q[0-9]{2}\\.jpg"))throw new IOException("候选图名无效");
+                photos[n]=Mixed.load(getAssets().open(names[n]));
+                Bitmap full=BitmapFactory.decodeByteArray(photos[n],0,photos[n].length);
+                Bitmap small=Bitmap.createScaledBitmap(full,VoiceFrames.W,VoiceFrames.H,true);
+                colors[n]=new int[VoiceFrames.W*VoiceFrames.H];
+                small.getPixels(colors[n],0,VoiceFrames.W,0,0,VoiceFrames.W,VoiceFrames.H);
+                small.recycle();full.recycle();
+            }
+            return new VoiceReplay(Mixed.load(getAssets().open(audio)),photos,colors);
+        }
+        private void runQueue(Link link,Job job)throws Exception{
+            arm(180000);
+            android.content.Intent battery=registerReceiver(null,new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+            JSONObject message=new JSONObject(job.prompt).put("assets",assetDigest())
+                .put("power",battery==null?-1:battery.getIntExtra("plugged",-1))
+                .put("level",battery==null?-1:battery.getIntExtra("level",-1));
+            Set<String> seen=new HashSet<>();
+            link.route=0;
+            while(session==this){
+                arm(180000);
+                JSONObject plan=new JSONObject(link.queue(message.put("cancel",stop).toString()));
+                if(plan.has("finish")){
+                    String text=plan.getString("finish");
+                    queueLabel="";
+                    post(()->{progress.setProgress(0);labInfo.setText(text);});
+                    // refresh 在空闲时会恢复默认提示，完成后再显示本轮结果。
+                    post(()->main.post(()->{if(session==this&&!busy)labInfo.setText(text);}));
+                    return;
+                }
+                String id=plan.getString("id"),action=plan.getString("action");
+                if(!seen.add(id)||seen.size()>106)throw new IOException("实验编号重复");
+                message=new JSONObject().put("op","next").put("id",id);
+                if(stop)continue;
+                if(System.nanoTime()-link.syncedAt>50000000000L)link.synchronize();
+                if(stop||session!=this)continue;
+                int count=plan.getInt("count");
+                queueLabel=plan.getString("label");
+                post(()->{autoRun.setText(queueLabel);progress.setMax(count);progress.setProgress(0);labInfo.setText(id+"  正在运行");});
+                if(action.equals("test"))runTest(link);
+                else if(action.equals("compression"))runCompression(link);
+                else if(action.equals("window")||action.equals("transport")||action.equals("paired"))runPlan(link,action);
+                else if(action.equals("checkRole")){
+                    job.rolePrefs=Link.voicePrefs("","",100);
+                    checkRoleSound(link,job);
+                }else if(action.equals("voice")){
+                    VoiceReplay run=replay(plan);
+                    Mixed.Feed f=new Mixed.Feed();current=f;
+                    if(!stop){
+                        run.run(link,f);
+                        message.put("targets",new org.json.JSONArray(run.targets)).put("actual",new org.json.JSONArray(run.actual))
+                            .put("selected",new org.json.JSONArray(run.selected)).put("origin",run.origin).put("release",run.release);
+                    }
+                }else throw new IOException("未知实验动作");
+                current=null;
+            }
+        }
         private void runTest(Link link)throws IOException {
             for(int n=0;n<20;n++){
                 if(stop||session!=this){post(()->labInfo.setText("测速已停止"));return;}

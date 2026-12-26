@@ -116,10 +116,21 @@ def synthesize(role, text, speed):
         top_k=10,
         temperature=0.9,
     )
+    # 短句可能出现整段静音或并行推理异常。首轮尚未写入管道，原音色可安全重试一次。
+    try:
+        return render(args)
+    except (RuntimeError, ValueError, IndexError, AssertionError):
+        pass
+    return render(dict(args, parallel_infer=False, seed=734))
+
+
+def render(args):
     parts = []
     for rate, a in engine.run(args):
         if np.ndim(a) != 1:
             raise ValueError("语音不是单声道")
+        if not np.isfinite(a).all():
+            raise ValueError("语音采样无效")
         data = a.astype(np.float32)
         if a.dtype.kind == "f":
             data *= 32767
